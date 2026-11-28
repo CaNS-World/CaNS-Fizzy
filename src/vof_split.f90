@@ -465,7 +465,7 @@ module mod_vof_split
       integer :: is
       if(nscal_tr == 0) then
         call transport_sweep(idir,n,nh_v,nh_s,nh_psi,nh_g,dl,dzf,dzci,dzfi,wzc,dts,tc,rho12,rhocp12(:,1),is_bound_phys, &
-                             vel,u,v,w,psi,1,3,sb(:,:,:,1),as(:,:,:,1))
+                             vel,u,v,w,psi,1,3)
       else
         call transport_sweep(idir,n,nh_v,nh_s,nh_psi,nh_g,dl,dzf,dzci,dzfi,wzc,dts,tc,rho12,rhocp12(:,1),is_bound_phys, &
                              vel,u,v,w,psi,0,3,sb(:,:,:,1),as(:,:,:,1),scalars(1)%val)
@@ -938,7 +938,8 @@ module mod_vof_split
     ! conservative transport along direction idir, after the volume-fraction update of the sweep, of the
     ! quantities per unit mass iq = iq_lo,...,iq_hi: the three velocity components (iq = 1,2,3) on their
     ! staggered control volumes and a cell-centred scalar (iq = 0; its work arrays are sbq and asq, parts of sb
-    ! and as, and s its value at the beginning of the time step), with the masses per unit volume of
+    ! and as, and s its value at the beginning of the time step; the three are absent without scalars, since
+    ! the presence check of the 1x1x1 placeholders fails on GPUs), with the masses per unit volume of
     ! the two phases rho12 (densities) and rhocp12 (heat capacities), respectively; the transport is
     ! synchronized with the volume-fraction sweep (Huang et al., arXiv:2606.02467):
     !  - the mass fluxes through the control-volume faces are those of the volume fraction, averaged as the
@@ -970,8 +971,8 @@ module mod_vof_split
     real(rp), intent(in   ), dimension(1-nh_v:,1-nh_v:,1-nh_v:)       :: vel,u,v,w
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
     integer , intent(in   ) :: iq_lo,iq_hi
-    real(rp), intent(inout), dimension(1-nh_mom:,1-nh_mom:,1-nh_mom:) :: sbq
-    real(rp), intent(in   ), dimension(0:,0:,0:) :: asq
+    real(rp), intent(inout), dimension(1-nh_mom:,1-nh_mom:,1-nh_mom:), optional :: sbq
+    real(rp), intent(in   ), dimension(0:,0:,0:), optional :: asq
     real(rp), intent(in   ), dimension(1-nh_s:,1-nh_s:,1-nh_s:), optional :: s
     real(rp) :: c2,dc,c2m,dcm,c2s,dcs,dl_d,dli_d,w1,w2,w1d,rext,ext_d,mf,mass,dil1,dil1m,dil1s,dil2,rh1,rh2, &
                 rho_o,rho_n,qm,q0,qp,qa,qn
