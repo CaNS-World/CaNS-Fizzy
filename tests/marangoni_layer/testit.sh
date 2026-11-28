@@ -17,7 +17,7 @@ mkdir -p data
 #
 cp $TESTDIR/input-*.nml $RUNDIR
 
-for name in plic plic-mu acdi; do
+for name in plic plic-mu plic-mu-off acdi; do
   echo "INFO: Running CaNS, case $name"
   mv input-${name}.nml input.nml
   set +e
