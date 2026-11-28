@@ -401,6 +401,7 @@ This line sets the **initial scalar field**. The following options are available
 * `uni`: uniform scalar field equal to `sref`, the mean of the boundary values along Z (or `scalf`, if the scalar is forced: see below)
 * `cou`: linearly varying scalar field from bottom (`z = 0`) to top   (`z = l(3)`)
 * `cos`: one cosine wave of unit amplitude along X (along Y with the suffix `-x`), uniform along the other directions
+* `cos4t`: `cos(4*theta)`, with `theta` the polar angle about the centre of the X-Z plane (of the Y-Z plane with the suffix `-x`), uniform along the other direction; with a surface tension that varies with the scalar, it holds a drop at the centre of the plane at rest (see `tests/marangoni_drop`)
 * `dhc`: linearly varying scalar field from left   (`x = 0`) to right (`x = l(1)`); with the suffix `-x`, i.e., `dhc-x`, the field varies along Y instead, for a cavity in the Y-Z plane
 
 See `initflow.f90` for more details.

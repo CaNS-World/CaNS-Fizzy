@@ -41,6 +41,8 @@ the tests, and what each checks:
   implicit_diffusion           : implicit diffusion along z and in all directions against explicit runs
   markers                      : two markers reproduce one, and drops of different markers do not merge
   marangoni_layer              : thermocapillary flow of two layers against the Stokes solution
+  marangoni_drop               : a drop held at rest by a Marangoni stress (sigma ~ cos(4*theta)) against the Stokes
+                                 solution
   marangoni_markers            : thermocapillary drops in several markers reproduce those in one
   plic_unit                    : kernels of the geometric reconstruction and of THINC in the sweeps
   plic_advection               : reversed advection in 2D and 3D: shape error, volume, bounds
