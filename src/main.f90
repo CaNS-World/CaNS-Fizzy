@@ -69,7 +69,7 @@ program cans
                                      cbcscal,bcscal, &
                                      is_forced,velf,bforce,ssource,is_sforced,scalf,cbcpsi,bcpsi, &
                                      gacc,nscal,nmarker, &
-                                     rho0,visc0,alpha0,rho12,mu12,sigma,ka12,cp12,beta12, &
+                                     rho0,visc0,alpha0,rho12,mu12,sigma,dsigma_ds,ka12,cp12,beta12,marangoni_normals, &
                                      psi_thickness_factor, &
                                      dims, &
                                      nb,is_bound, &
@@ -138,6 +138,7 @@ program cans
   real(rp) :: normfftu,normfftv,normfftw
   type(rhs_bound) :: rhsbu,rhsbv,rhsbw
   logical :: is_impdiff_cc
+  logical :: is_normals ! interface normals stored (with `plic`, only if `marangoni_normals = 'hf'`)
   !
   real(rp) :: dt,dto,dt_r,dt_cfl,time,time_start,dtrk,dtrki,divtot,divmax
   real(rp), dimension(2) :: dt_restart
@@ -317,14 +318,15 @@ program cans
   allocate(psi(1-nh_psi:n(1)+nh_psi,1-nh_psi:n(2)+nh_psi,1-nh_psi:n(3)+nh_psi))
   allocate(psio,mold=psi)
   allocate(kappa(1-nh_ifc:n(1)+nh_ifc,1-nh_ifc:n(2)+nh_ifc,1-nh_ifc:n(3)+nh_ifc))
-  if(.not.is_ifc_plic) allocate(normx,normy,normz,mold=kappa) ! (these three are otherwise absent arguments of the
-  if(is_sdf_normals) allocate(phi,mold=kappa)                 !  routines that take them)
+  is_normals = .not.is_ifc_plic .or. (dsigma_ds /= 0. .and. trim(marangoni_normals) == 'hf')
+  if(is_normals) allocate(normx,normy,normz,mold=kappa) ! (these three are otherwise absent arguments of the
+  if(is_sdf_normals) allocate(phi,mold=kappa)           ! routines that take them)
   allocate(markers(nmk))
   do imark=1,nmk
     allocate(markers(imark)%psi,mold=psi)
     if(.not.is_ifc_split) allocate(markers(imark)%dpsidtrko(n(1),n(2),n(3)))
     allocate(markers(imark)%kappa,mold=kappa)
-    if(.not.is_ifc_plic) allocate(markers(imark)%normx,markers(imark)%normy,markers(imark)%normz,mold=kappa)
+    if(is_normals) allocate(markers(imark)%normx,markers(imark)%normy,markers(imark)%normz,mold=kappa)
     if(is_sdf_normals) allocate(markers(imark)%phi,mold=kappa)
   end do
   if(nmk > 0) then
@@ -333,6 +335,11 @@ program cans
     do imark=1,nmk
       mfields(imark)%psi   => markers(imark)%psi
       mfields(imark)%kappa => markers(imark)%kappa
+      if(is_normals) then
+        mfields(imark)%normx => markers(imark)%normx
+        mfields(imark)%normy => markers(imark)%normy
+        mfields(imark)%normz => markers(imark)%normz
+      end if
     end do
   end if
   allocate(psiflx_x,psiflx_y,psiflx_z,mold=kappa)
@@ -624,7 +631,7 @@ program cans
     markers(imark)%psi(:,:,:) = 0.
     if(.not.is_ifc_split) markers(imark)%dpsidtrko(:,:,:) = 0.
     markers(imark)%kappa(:,:,:) = 0.
-    if(.not.is_ifc_plic) then
+    if(is_normals) then
       markers(imark)%normx(:,:,:) = 0.
       markers(imark)%normy(:,:,:) = 0.
       markers(imark)%normz(:,:,:) = 0.
@@ -633,7 +640,7 @@ program cans
   end do
   psio(:,:,:) = 0.
   kappa(:,:,:) = 0.
-  if(.not.is_ifc_plic) then
+  if(is_normals) then
     normx(:,:,:) = 0.
     normy(:,:,:) = 0.
     normz(:,:,:) = 0.
@@ -764,7 +771,7 @@ program cans
     end if
   end do
   !$acc enter data copyin(psi) create(kappa) async(1)
-  if(.not.is_ifc_plic) then
+  if(is_normals) then
     !$acc enter data create(normx,normy,normz) async(1)
   end if
   if(is_sdf_normals) then
@@ -790,7 +797,7 @@ program cans
       if(.not.is_ifc_split) then
         !$acc enter data copyin(markers(imark)%dpsidtrko) async(1)
       end if
-      if(.not.is_ifc_plic) then
+      if(is_normals) then
         !$acc enter data create(markers(imark)%normx,markers(imark)%normy,markers(imark)%normz) async(1)
       end if
       if(is_sdf_normals) then
@@ -979,7 +986,7 @@ program cans
               surfx_n,surfy_n,surfz_n,surfx_o,surfy_o,surfz_o, &
 #endif
               psio,psiflx_x,psiflx_y,psiflx_z,is_first,wall_force_old,dudtrko,dvdtrko,dwdtrko,u,v,w,force_balance, &
-              wall_force_imp,uadv,vadv,wadv,fsx,fsy,fsz,mfields)
+              wall_force_imp,uadv,vadv,wadv,fsx,fsy,fsz,mfields,normx,normy,normz)
       if(is_forced_hit) then
         call lscale_forcing(forced_hit_type,lo,hi,nh_v,nh_g,forced_hit_amp,dtrk,l,dl,zc,u,v,w)
       end if

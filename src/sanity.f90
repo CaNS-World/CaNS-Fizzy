@@ -20,7 +20,7 @@ module mod_sanity
   use mod_initsolver, only: initsolver
   use mod_param     , only: ipencil_axis,nh_g,is_impdiff,is_impdiff_1d,is_poisson_dtdma,small, &
                             ifc_reconstruction,ifc_advection,ifc_transport,is_ifc_split,cbcpsi,bcpsi,contact_angle, &
-                            slip_length,is_hf_normals,dsigma_ds,nscal,nmarker,inipsi, &
+                            slip_length,is_hf_normals,marangoni_normals,dsigma_ds,nscal,nmarker,inipsi, &
                             is_forced_hit,forced_hit_type,is_contact_angle,is_harmonic_interpolation,mu12
 #if !defined(_OPENACC)
   use mod_solver    , only: solver
@@ -153,6 +153,13 @@ module mod_sanity
     if(is_hf_normals .and. trim(ifc_reconstruction) /= 'plic') then
       if(myid == 0)  print*, 'ERROR: height-function normals (`is_hf_normals = T`) need the geometric reconstruction &
                                      &(`ifc_reconstruction = plic`).'; call abortit
+    end if
+    if(.not.any(trim(marangoni_normals) == ['compact ','hf      ','gradient'])) then
+      if(myid == 0)  print*, 'ERROR: `marangoni_normals` must be `compact`, `hf` or `gradient`.'; call abortit
+    end if
+    if(trim(marangoni_normals) == 'hf' .and. trim(ifc_reconstruction) /= 'plic') then
+      if(myid == 0)  print*, 'ERROR: height-function normals of the Marangoni force (`marangoni_normals = hf`) need the &
+                                     &geometric reconstruction (`ifc_reconstruction = plic`).'; call abortit
     end if
     if(dsigma_ds /= 0. .and. nscal == 0) then
       if(myid == 0)  print*, 'ERROR: a surface tension that varies with the scalar (`dsigma_ds`) requires &

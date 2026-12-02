@@ -1394,7 +1394,7 @@ module mod_vof_split
     !$acc end serial
   end subroutine vof_split_curvature_reset
   !
-  subroutine vof_split_curvature(istage,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
+  subroutine vof_split_curvature(istage,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,normx,normy,normz)
     !
     ! interface curvature (sign convention of Fizzy: kappa = -div(n), n pointing into phase 1), in stages
     ! separated by halo exchanges of kappa (without Dirichlet conditions, see `ifc_geometry`):
@@ -1404,6 +1404,9 @@ module mod_vof_split
     !      neighbouring interfacial cells
     !   3. full or empty cells next to interfacial cells: average of the curvatures of the latter (used by the
     !      face interpolation of the surface tension force); zero elsewhere
+    ! with `normx`, `normy`, `normz`, also the unit normals pointing into phase 1 (for the Marangoni force): from
+    ! height functions (MYC where they are not valid) in stage 1, and the mean of those of the interfacial
+    ! neighbours in stage 3
     !
     implicit none
     integer , intent(in   ) :: istage
@@ -1413,9 +1416,12 @@ module mod_vof_split
     real(rp), intent(in   ), dimension(1-nh_g:) :: dzf
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:) :: kappa
-    real(rp) :: fc,ksum,kcnt
+    real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz
+    real(rp) :: fc,ksum,kcnt,sx,sy,sz,s
     integer  :: i,j,k,ii,jj,kk,q,il,lin,n1,n2
+    logical  :: is_nrm
     !
+    is_nrm = present(normx)
     select case(istage)
     case(1)
       !
@@ -1428,6 +1434,11 @@ module mod_vof_split
         do j=1,n(2)
           do i=1,n(1)
             kappa(i,j,k) = 0._rp
+            if(is_nrm) then
+              normx(i,j,k) = 0._rp
+              normy(i,j,k) = 0._rp
+              normz(i,j,k) = 0._rp
+            end if
             fc = psi(i,j,k)
             if(fc > psi_eps .and. fc < 1._rp-psi_eps) then
               !$acc atomic capture
@@ -1439,7 +1450,7 @@ module mod_vof_split
           end do
         end do
       end do
-      call hf_list(1,1,1,n(1),n(2),nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
+      call hf_list(1,1,1,n(1),n(2),nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,nxu=normx,nyu=normy,nzu=normz)
     case(2)
       !
       ! (only the listed interfacial cells are visited; the few of them without height-function curvature
@@ -1493,7 +1504,7 @@ module mod_vof_split
       ! (in place: only the curvature of interfacial cells is read, and only that of the other cells, zero
       ! since the first stage, is written)
       !
-      !$acc parallel loop collapse(3) default(present) private(fc,ksum,kcnt,ii,jj,kk) async(1)
+      !$acc parallel loop collapse(3) default(present) private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s) async(1)
       do k=1,n(3)
         do j=1,n(2)
           do i=1,n(1)
@@ -1501,6 +1512,9 @@ module mod_vof_split
             if(.not.(fc > psi_eps .and. fc < 1._rp-psi_eps)) then
               ksum = 0._rp
               kcnt = 0._rp
+              sx = 0._rp
+              sy = 0._rp
+              sz = 0._rp
               do q=1,6
                 ii = merge(merge(-1,1,q == 1),0,q <= 2)
                 jj = merge(merge(-1,1,q == 3),0,q == 3 .or. q == 4)
@@ -1509,9 +1523,22 @@ module mod_vof_split
                 if(fc > psi_eps .and. fc < 1._rp-psi_eps) then
                   ksum = ksum + kappa(i+ii,j+jj,k+kk)
                   kcnt = kcnt + 1._rp
+                  if(is_nrm) then
+                    sx = sx + normx(i+ii,j+jj,k+kk)
+                    sy = sy + normy(i+ii,j+jj,k+kk)
+                    sz = sz + normz(i+ii,j+jj,k+kk)
+                  end if
                 end if
               end do
               if(kcnt > 0._rp) kappa(i,j,k) = ksum/kcnt
+              if(is_nrm) then
+                s = sqrt(sx**2+sy**2+sz**2)
+                if(s > 0._rp) then
+                  normx(i,j,k) = sx/s
+                  normy(i,j,k) = sy/s
+                  normz(i,j,k) = sz/s
+                end if
+              end if
             end if
           end do
         end do
@@ -1519,7 +1546,7 @@ module mod_vof_split
     end select
   end subroutine vof_split_curvature
   !
-  subroutine hf_list(ilo,jlo,klo,ni,nj,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,mx,my,mz)
+  subroutine hf_list(ilo,jlo,klo,ni,nj,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,mx,my,mz,nxu,nyu,nzu)
     !
     ! height-function geometry of the cells of the compacted list ilist (packed indices, with offsets ilo,
     ! jlo, klo and dimensions ni, nj): MYC normal, and height functions (nine-cell columns) along the
@@ -1527,8 +1554,9 @@ module mod_vof_split
     ! with `kappa`, the curvature is stored in it (kappa_undef where the heights are not valid), and the cells
     ! with valid heights are counted in kappa_stats(1); without it, the normal in cell-scaled coordinates
     ! pointing out of phase 1 (|mx|+|my|+|mz| = 1), for the geometric reconstruction, is stored in mx, my
-    ! and mz: that of the height functions if valid, and the MYC one otherwise; the number of listed cells is
-    ! read from the device copy of nlist, and the count is kept on the device, without host synchronizations
+    ! and mz: that of the height functions if valid, and the MYC one otherwise (with `kappa`, also in `nxu`, `nyu`,
+    ! `nzu`, if present, as a unit vector pointing into phase 1); the number of listed cells is read from the
+    ! device copy of nlist, and the count is kept on the device, without host synchronizations
     !
     ! (a single kernel: calling a device routine per cell, with the volume fraction as argument, is several
     ! times slower on GPUs)
@@ -1541,16 +1569,18 @@ module mod_vof_split
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: kappa
     real(rp), intent(inout), dimension(0:,0:,0:), optional :: mx,my,mz
+    real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: nxu,nyu,nzu
     real(rp), dimension(-1:1,-1:1,-1:1) :: c3
     real(rp), dimension(-1:1) :: dz3
     real(rp), dimension(-1:1,-1:1) :: hgt
     real(rp), dimension(3) :: dm,dp,m,h,nrm
     logical , dimension(3) :: act
-    logical  :: is_valid,is_act1,is_act2,is_act3,is_curv
+    logical  :: is_valid,is_act1,is_act2,is_act3,is_curv,is_nrm
     real(rp) :: dx,dy,kap_c,sgn,lo,hi,dqq,vol,fq,f0,f1,na,nb,nq,s
     integer  :: i,j,k,q,il,lin,a,b,r,d,d1,d2,d3,ia,ib,itmp,ic,jc,kc
     !
     is_curv = present(kappa)
+    is_nrm  = is_curv .and. present(nxu)
     dx = dl(1)
     dy = dl(2)
     is_act1 = is_active(1)
@@ -1632,9 +1662,8 @@ module mod_vof_split
           end do
         end do
         if(is_valid) then
-          if(is_curv) then
-            kap_c = hf_curvature(hgt,sgn,dm(ia),dp(ia),dm(ib),dp(ib),act(ia),act(ib))
-          else
+          if(is_curv) kap_c = hf_curvature(hgt,sgn,dm(ia),dp(ia),dm(ib),dp(ib),act(ia),act(ib))
+          if(.not.is_curv .or. is_nrm) then
             call hf_normal(hgt,sgn,dm(ia),dp(ia),dm(ib),dp(ib),act(ia),act(ib),na,nb,nq)
             nrm(ia) = na; nrm(ib) = nb; nrm(d) = nq
           end if
@@ -1648,6 +1677,22 @@ module mod_vof_split
           kappa_stats(1) = kappa_stats(1) + 1._rp
         else
           kappa(i,j,k) = kappa_undef
+        end if
+        if(is_nrm) then
+          !
+          ! unit normal pointing into phase 1 (the MYC one is cell-scaled)
+          !
+          if(is_valid) then
+            na = -nrm(1); nb = -nrm(2); nq = -nrm(3)
+          else
+            na = -m(1)/dx; nb = -m(2)/dy; nq = -m(3)/dz3(0)
+          end if
+          s = sqrt(na**2+nb**2+nq**2)
+          if(s > 0._rp) then
+            nxu(i,j,k) = na/s
+            nyu(i,j,k) = nb/s
+            nzu(i,j,k) = nq/s
+          end if
         end if
       else
         if(is_valid) then
