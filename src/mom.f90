@@ -7,7 +7,7 @@
 module mod_mom
   use mpi
   use mod_param, only: is_boussinesq_buoyancy,is_harmonic_interpolation,is_ifc_split,is_visc_limiter, &
-                       is_brackbill_normalization,psi_eps
+                       is_brackbill_normalization,psi_eps,marangoni_normals
   use mod_types
   implicit none
   private
@@ -17,6 +17,7 @@ module mod_mom
   type :: marker_fields
     real(rp), pointer, contiguous, dimension(:,:,:) :: psi => null(),kappa => null() ! phase indicator and curvature of a
                                                                                      ! marker (see `rk`)
+    real(rp), pointer, contiguous, dimension(:,:,:) :: normx => null(),normy => null(),normz => null() ! and its normals
   end type marker_fields
   contains
   !
@@ -1813,21 +1814,23 @@ module mod_mom
   end subroutine cmpt_capillary_force
   !
   subroutine mom_xyz_marangoni(n,nh_v,nh_s,nh_psi,nh_ifc,nh_g,dli,dzci,wzc,rho12,mu12,dsigma,s_ref,psi_p,psi,kappa,s, &
-                               factor,u,v,w)
+                               factor,u,v,w,normx,normy,normz)
     !
     ! capillary force of the variation of the surface tension with the first scalar,
     ! sigma(s) = sigma + dsigma*(s-s_ref), integrated over the time `factor` and added to the velocity, divided
     ! by the face density; it complements the force of the constant part, sigma, of `mom_xyz_oth`:
     !  - normal force of the variation, (sigma(s)-sigma)*kappa*grad(psi), with the density weighting of the
     !    constant part if `is_brack`;
-    !  - tangential (Marangoni) force, (grad(sigma) - n (n.grad(sigma)))*|grad(psi)|, with the gradient of psi
-    !    at the faces: the difference across the face along its normal, and the average of the centred
-    !    differences of the two cells along the other directions; this force is weighted with the local
-    !    viscosity over the mean one: it is balanced by viscous stresses, and an even split between the two
-    !    fluids makes the less viscous one slip at the interface (the analogue, for the tangential force,
+    !  - tangential (Marangoni) force, (grad(sigma) - n (n.grad(sigma)))*delta, computed as
+    !    grad(sigma)*(n.grad(psi)) - grad(psi)*(n.grad(sigma)), with the gradient of psi at the faces: the
+    !    difference across the face, and the average of the centred differences of the two cells along the other
+    !    directions; n follows `marangoni_normals` (the face gradient where it vanishes); this force is weighted
+    !    with the local viscosity over the mean one: it is balanced by viscous stresses, and an even split between
+    !    the two fluids makes the less viscous one slip at the interface (the analogue, for the tangential force,
     !    of the density weighting of the normal force)
     ! the fluid properties follow the phase indicator psi_p, and the interface is that of psi, with curvature
-    ! kappa: the same one, or, with several markers, the total phase indicator and that of one marker
+    ! kappa (and normals): the same one, or, with several markers, the total phase indicator and that of one
+    ! marker
     !
     implicit none
     integer , intent(in   ), dimension(3) :: n
@@ -1841,18 +1844,28 @@ module mod_mom
     real(rp), intent(in   ), dimension(1-nh_s:,1-nh_s:,1-nh_s:) :: s
     real(rp), intent(in   ) :: factor
     real(rp), intent(inout), dimension(1-nh_v:,1-nh_v:,1-nh_v:) :: u,v,w
+    real(rp), intent(in   ), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz ! (read with 'hf')
     real(rp) :: rho,drho,mu,dmu,bfac,mfac,dxi,dyi,hz_c
-    real(rp) :: fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max
+    real(rp) :: fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max,ma,mb,mc,mm2
     logical  :: is_brack
-    integer  :: i,j,k
+    integer  :: i,j,k,p,q,inrm
     !
     is_brack = is_brackbill_normalization
+    select case(trim(marangoni_normals))
+    case('compact')
+      inrm = 1
+    case('hf')
+      inrm = 2
+    case default
+      inrm = 0
+    end select
     rho = rho12(2); drho = rho12(1)-rho12(2)
     mu  = mu12(2) ; dmu  = mu12(1) -mu12(2)
     bfac = 2._rp/(rho12(1)+rho12(2))
     mfac = 2._rp/(mu12(1) +mu12(2) )
     dxi = dli(1); dyi = dli(2)
-    !$acc parallel loop collapse(3) default(present) private(hz_c,fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max) async(1)
+    !$acc parallel loop collapse(3) default(present) &
+    !$acc private(hz_c,fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max,ma,mb,mc,mm2,p,q) async(1)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -1883,7 +1896,32 @@ module mod_mom
           gm2 = ga**2+gb**2+gc**2
           fx = dsigma*(0.5*(s(i+1,j,k)+s(i,j,k))-s_ref)*0.5*(kappa(i+1,j,k)+kappa(i,j,k))*ga
           if(is_brack) fx = fx*(rho+drho*psif)*bfac
-          if(gm2 > 0._rp) fx = fx + dsigma*(sa*gm2-ga*(ga*sa+gb*sb+gc*sc))/sqrt(gm2)*(mu+dmu*psif)*mfac
+          select case(inrm)
+          case(1) ! (mean of the gradients of psi at the vertices of the face)
+            ma = 0._rp; mb = 0._rp; mc = 0._rp
+            !$acc loop seq
+            do q=-1,1
+              !$acc loop seq
+              do p=-1,1
+                ma = ma + (2-abs(p))*(2-abs(q))*(psi(i+1,j+p,k+q)-psi(i,j+p,k+q))
+              end do
+              mb = mb + (2-abs(q))*((psi(i,j+1,k+q)-psi(i,j-1,k+q))+(psi(i+1,j+1,k+q)-psi(i+1,j-1,k+q)))
+              mc = mc + (2-abs(q))*((psi(i,j+q,k+1)-psi(i,j+q,k-1))+(psi(i+1,j+q,k+1)-psi(i+1,j+q,k-1)))
+            end do
+            ma = ma*dxi/16._rp; mb = mb*dyi/16._rp; mc = mc*hz_c/8._rp
+            mm2 = ma**2+mb**2+mc**2
+          case(2)
+            ma = normx(i,j,k)+normx(i+1,j,k)
+            mb = normy(i,j,k)+normy(i+1,j,k)
+            mc = normz(i,j,k)+normz(i+1,j,k)
+            mm2 = ma**2+mb**2+mc**2
+          case default
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
+          end select
+          if(mm2 == 0._rp) then
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
+          end if
+          if(mm2 > 0._rp) fx = fx + dsigma*(sa*(ma*ga+mb*gb+mc*gc)-ga*(ma*sa+mb*sb+mc*sc))/sqrt(mm2)*(mu+dmu*psif)*mfac
           u(i,j,k) = u(i,j,k) + factor*fx/(rho+drho*psif)
           !
           ! y face
@@ -1898,7 +1936,32 @@ module mod_mom
           gm2 = ga**2+gb**2+gc**2
           fy = dsigma*(0.5*(s(i,j+1,k)+s(i,j,k))-s_ref)*0.5*(kappa(i,j+1,k)+kappa(i,j,k))*ga
           if(is_brack) fy = fy*(rho+drho*psif)*bfac
-          if(gm2 > 0._rp) fy = fy + dsigma*(sa*gm2-ga*(ga*sa+gb*sb+gc*sc))/sqrt(gm2)*(mu+dmu*psif)*mfac
+          select case(inrm)
+          case(1)
+            ma = 0._rp; mb = 0._rp; mc = 0._rp
+            !$acc loop seq
+            do q=-1,1
+              !$acc loop seq
+              do p=-1,1
+                ma = ma + (2-abs(p))*(2-abs(q))*(psi(i+p,j+1,k+q)-psi(i+p,j,k+q))
+              end do
+              mb = mb + (2-abs(q))*((psi(i+1,j,k+q)-psi(i-1,j,k+q))+(psi(i+1,j+1,k+q)-psi(i-1,j+1,k+q)))
+              mc = mc + (2-abs(q))*((psi(i+q,j,k+1)-psi(i+q,j,k-1))+(psi(i+q,j+1,k+1)-psi(i+q,j+1,k-1)))
+            end do
+            ma = ma*dyi/16._rp; mb = mb*dxi/16._rp; mc = mc*hz_c/8._rp
+            mm2 = ma**2+mb**2+mc**2
+          case(2)
+            ma = normy(i,j,k)+normy(i,j+1,k)
+            mb = normx(i,j,k)+normx(i,j+1,k)
+            mc = normz(i,j,k)+normz(i,j+1,k)
+            mm2 = ma**2+mb**2+mc**2
+          case default
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
+          end select
+          if(mm2 == 0._rp) then
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
+          end if
+          if(mm2 > 0._rp) fy = fy + dsigma*(sa*(ma*ga+mb*gb+mc*gc)-ga*(ma*sa+mb*sb+mc*sc))/sqrt(mm2)*(mu+dmu*psif)*mfac
           v(i,j,k) = v(i,j,k) + factor*fy/(rho+drho*psif)
           !
           ! z face
@@ -1913,7 +1976,32 @@ module mod_mom
           gm2 = ga**2+gb**2+gc**2
           fz = dsigma*(0.5*(s(i,j,k+1)+s(i,j,k))-s_ref)*0.5*(kappa(i,j,k+1)+kappa(i,j,k))*ga
           if(is_brack) fz = fz*(rho+drho*psif)*bfac
-          if(gm2 > 0._rp) fz = fz + dsigma*(sa*gm2-ga*(ga*sa+gb*sb+gc*sc))/sqrt(gm2)*(mu+dmu*psif)*mfac
+          select case(inrm)
+          case(1)
+            ma = 0._rp; mb = 0._rp; mc = 0._rp
+            !$acc loop seq
+            do q=-1,1
+              !$acc loop seq
+              do p=-1,1
+                ma = ma + (2-abs(p))*(2-abs(q))*(psi(i+p,j+q,k+1)-psi(i+p,j+q,k))
+              end do
+              mb = mb + (2-abs(q))*((psi(i+1,j+q,k)-psi(i-1,j+q,k))+(psi(i+1,j+q,k+1)-psi(i-1,j+q,k+1)))
+              mc = mc + (2-abs(q))*((psi(i+q,j+1,k)-psi(i+q,j-1,k))+(psi(i+q,j+1,k+1)-psi(i+q,j-1,k+1)))
+            end do
+            ma = ma*dzci(k)/16._rp; mb = mb*dxi/16._rp; mc = mc*dyi/16._rp
+            mm2 = ma**2+mb**2+mc**2
+          case(2)
+            ma = normz(i,j,k)+normz(i,j,k+1)
+            mb = normx(i,j,k)+normx(i,j,k+1)
+            mc = normy(i,j,k)+normy(i,j,k+1)
+            mm2 = ma**2+mb**2+mc**2
+          case default
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
+          end select
+          if(mm2 == 0._rp) then
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
+          end if
+          if(mm2 > 0._rp) fz = fz + dsigma*(sa*(ma*ga+mb*gb+mc*gc)-ga*(ma*sa+mb*sb+mc*sc))/sqrt(mm2)*(mu+dmu*psif)*mfac
           w(i,j,k) = w(i,j,k) + factor*fz/(rho+drho*psif)
         end do
       end do

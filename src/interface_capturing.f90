@@ -126,7 +126,7 @@ module mod_interface_capturing
           end do
         end do
       end do
-      if(.not.is_ifc_plic) then
+      if(present(normx)) then
         !$acc parallel loop collapse(3) default(present) async(1)
         do k=1-nh_ifc,n(3)+nh_ifc
           do j=1-nh_ifc,n(2)+nh_ifc
@@ -526,7 +526,8 @@ module mod_interface_capturing
     real(rp), intent(in   ) :: seps
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:) :: kappa
-    real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz ! (absent with `plic`)
+    real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz ! (absent with `plic`,
+                                                                                                     ! see `is_normals` in `main`)
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: phi ! (present with `is_sdf_normals`)
     character(len=1), dimension(0:1,3) :: cbc_tmp
     !
@@ -534,15 +535,26 @@ module mod_interface_capturing
       !
       ! height-function curvature, in stages separated by halo exchanges; the intermediate exchanges mirror
       ! (instead of imposing Dirichlet conditions), such that undefined values are only copied; the interface
-      ! normals are not needed with this method, and are left at zero
+      ! normals are only needed by this method with `marangoni_normals = 'hf'`, and are then computed along with
+      ! the curvature
       !
       cbc_tmp(:,:) = cbccur(:,:)
       where(cbc_tmp(:,:) == 'D') cbc_tmp(:,:) = 'N'
-      call vof_split_curvature(1,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
+      call vof_split_curvature(1,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,normx,normy,normz)
+      if(present(normx)) then
+        call boundp(cbcnor(:,:,1),n,nh_ifc,nh_g,bcnor(:,:,1),nb,is_bound,dl,dzc,normx)
+        call boundp(cbcnor(:,:,2),n,nh_ifc,nh_g,bcnor(:,:,2),nb,is_bound,dl,dzc,normy)
+        call boundp(cbcnor(:,:,3),n,nh_ifc,nh_g,bcnor(:,:,3),nb,is_bound,dl,dzc,normz)
+      end if
       call boundp(cbc_tmp,n,nh_ifc,nh_g,bccur,nb,is_bound,dl,dzc,kappa)
       call vof_split_curvature(2,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
       call boundp(cbc_tmp,n,nh_ifc,nh_g,bccur,nb,is_bound,dl,dzc,kappa)
-      call vof_split_curvature(3,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
+      call vof_split_curvature(3,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,normx,normy,normz)
+      if(present(normx)) then
+        call boundp(cbcnor(:,:,1),n,nh_ifc,nh_g,bcnor(:,:,1),nb,is_bound,dl,dzc,normx)
+        call boundp(cbcnor(:,:,2),n,nh_ifc,nh_g,bcnor(:,:,2),nb,is_bound,dl,dzc,normy)
+        call boundp(cbcnor(:,:,3),n,nh_ifc,nh_g,bcnor(:,:,3),nb,is_bound,dl,dzc,normz)
+      end if
       call boundp(cbccur,n,nh_ifc,nh_g,bccur,nb,is_bound,dl,dzc,kappa)
     else
       if(is_sdf_normals) then
