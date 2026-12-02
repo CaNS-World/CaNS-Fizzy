@@ -16,11 +16,11 @@ def test_marangoni_drop():
     #   lam0.1: drop 10 times less viscous
     #
     # the error is that of the velocity where the flow is, within twice the radius from the centre (the flow
-    # decays like r**(-3)); the tolerances are about 1.4 times the errors (16 % and 17 % with 64^2 cells,
-    # against 105 % and 59 % without the viscosity weighting of the Marangoni force)
+    # decays like r**(-3)); the tolerances are about 1.4 times the errors (17 % and 20 % with 64^2 cells and the
+    # default normal of the Marangoni force, against 105 % and 59 % without its viscosity weighting)
     #
     l = 8.; r0 = 1.; m = 4
-    cases = {"lam10": (64,1.,0.1,1.e-3,2.2e-1), "lam0.1": (64,0.1,1.,1.e-3,2.4e-1)}
+    cases = {"lam10": (64,1.,0.1,1.e-3,2.3e-1), "lam0.1": (64,0.1,1.,1.e-3,2.9e-1)}
     def coeffs(mu_in,mu_out,ds):
         fi  = np.array([r0**m,r0**(m+2)])
         fi1 = np.array([m*r0**(m-1),(m+2)*r0**(m+1)])
