@@ -21,7 +21,7 @@ module mod_sanity
   use mod_param     , only: ipencil_axis,nh_g,is_impdiff,is_impdiff_1d,is_poisson_dtdma,small, &
                             ifc_reconstruction,ifc_advection,ifc_transport,is_ifc_split,cbcpsi,bcpsi,contact_angle, &
                             slip_length,is_hf_normals,dsigma_ds,nscal,nmarker,inipsi, &
-                            is_forced_hit,forced_hit_type,is_contact_angle
+                            is_forced_hit,forced_hit_type,is_contact_angle,is_harmonic_interpolation,mu12
 #if !defined(_OPENACC)
   use mod_solver    , only: solver
 #else
@@ -164,6 +164,10 @@ module mod_sanity
     if(nmarker > 1 .and. .not.any(inipsi(1:3) == ['bub','drp','dis'])) then
       if(myid == 0)  print*, 'ERROR: several markers (`nmarker > 1`) need an initial condition made of spheres &
                                      &(`inipsi` = `bub*`, `drp*` or `dis*`).'; call abortit
+    end if
+    if(is_harmonic_interpolation .and. any(mu12(:) == 0.)) then ! (`mom` divides by them; a zero conductivity is fine)
+      if(myid == 0)  print*, 'ERROR: harmonic interpolation (`is_harmonic_interpolation = T`) needs positive &
+                                     &viscosities (`mu12`).'; call abortit
     end if
     if(is_ifc_split .neqv. trim(ifc_transport) /= 'ab2') then
       if(myid == 0)  print*, 'ERROR: `ifc_transport = ab2` goes with `ifc_advection = ab2`, and `one-step` or `sweeps` &
