@@ -79,7 +79,7 @@ bcpsi(0:1,1:3)    =  0.,0. ,   0.,0. ,   0.,0.
 contact_angle(0:1,1:3) = 90.,90.,  90.,90.,  90.,90.
 sigma             =  1.
 dsigma_ds         =  0., s_ref = 0.
-marangoni_normals = 'compact'
+marangoni_normals = 'gradient'
 rho12(1:2)        =  1., 1.
 mu12(1:2)         =  0.01, 0.01
 ka12(1:2,1)       =  0.01, 0.01
@@ -546,7 +546,7 @@ The contact line moves with the flow next to the wall.
 ```fortran
 sigma             = 1.
 dsigma_ds         = 0., s_ref = 0.
-marangoni_normals = 'compact'
+marangoni_normals = 'gradient'
 rho12(1:2)        = 10., 1.
 mu12(1:2)         = 1.e-2, 1.e-3
 ka12(1:2,1)       = 0.01, 0.01
@@ -569,9 +569,9 @@ With `dsigma_ds /= 0.`, the gradient of the surface tension along the interface 
 
 The tangential force is directed along the interface with the normal set by `marangoni_normals`:
 
-* `'compact'` (default): the gradient of the phase indicator averaged over the vertices of the face, with any interface method;
+* `'compact'`: the gradient of the phase indicator averaged over the vertices of the face (default with `plic`);
 * `'hf'`: the normals of the height functions, computed along with the curvature; only with `ifc_reconstruction = 'plic'`;
-* `'gradient'`: the gradient of the phase indicator at the face, as in earlier versions.
+* `'gradient'`: the gradient of the phase indicator at the face, as in earlier versions (default with `acdi` and `thinc`, whose smooth profile makes it about as accurate as `'compact'`).
 
 With the viscosity limiter (`is_visc_limiter`, see below) and different viscosities of the two fluids, the first two may give larger errors than `'gradient'`.
 

@@ -1909,14 +1909,15 @@ module mod_mom
               mc = mc + (2-abs(q))*((psi(i,j+q,k+1)-psi(i,j+q,k-1))+(psi(i+1,j+q,k+1)-psi(i+1,j+q,k-1)))
             end do
             ma = ma*dxi/16._rp; mb = mb*dyi/16._rp; mc = mc*hz_c/8._rp
+            mm2 = ma**2+mb**2+mc**2
           case(2)
             ma = normx(i,j,k)+normx(i+1,j,k)
             mb = normy(i,j,k)+normy(i+1,j,k)
             mc = normz(i,j,k)+normz(i+1,j,k)
+            mm2 = ma**2+mb**2+mc**2
           case default
-            ma = ga; mb = gb; mc = gc
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
           end select
-          mm2 = ma**2+mb**2+mc**2
           if(mm2 == 0._rp) then
             ma = ga; mb = gb; mc = gc; mm2 = gm2
           end if
@@ -1948,14 +1949,15 @@ module mod_mom
               mc = mc + (2-abs(q))*((psi(i+q,j,k+1)-psi(i+q,j,k-1))+(psi(i+q,j+1,k+1)-psi(i+q,j+1,k-1)))
             end do
             ma = ma*dyi/16._rp; mb = mb*dxi/16._rp; mc = mc*hz_c/8._rp
+            mm2 = ma**2+mb**2+mc**2
           case(2)
             ma = normy(i,j,k)+normy(i,j+1,k)
             mb = normx(i,j,k)+normx(i,j+1,k)
             mc = normz(i,j,k)+normz(i,j+1,k)
+            mm2 = ma**2+mb**2+mc**2
           case default
-            ma = ga; mb = gb; mc = gc
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
           end select
-          mm2 = ma**2+mb**2+mc**2
           if(mm2 == 0._rp) then
             ma = ga; mb = gb; mc = gc; mm2 = gm2
           end if
@@ -1987,14 +1989,15 @@ module mod_mom
               mc = mc + (2-abs(q))*((psi(i+q,j+1,k)-psi(i+q,j-1,k))+(psi(i+q,j+1,k+1)-psi(i+q,j-1,k+1)))
             end do
             ma = ma*dzci(k)/16._rp; mb = mb*dxi/16._rp; mc = mc*dyi/16._rp
+            mm2 = ma**2+mb**2+mc**2
           case(2)
             ma = normz(i,j,k)+normz(i,j,k+1)
             mb = normx(i,j,k)+normx(i,j,k+1)
             mc = normy(i,j,k)+normy(i,j,k+1)
+            mm2 = ma**2+mb**2+mc**2
           case default
-            ma = ga; mb = gb; mc = gc
+            ma = ga; mb = gb; mc = gc; mm2 = gm2
           end select
-          mm2 = ma**2+mb**2+mc**2
           if(mm2 == 0._rp) then
             ma = ga; mb = gb; mc = gc; mm2 = gm2
           end if
