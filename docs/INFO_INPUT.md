@@ -79,6 +79,7 @@ bcpsi(0:1,1:3)    =  0.,0. ,   0.,0. ,   0.,0.
 contact_angle(0:1,1:3) = 90.,90.,  90.,90.,  90.,90.
 sigma             =  1.
 dsigma_ds         =  0., s_ref = 0.
+marangoni_normals = 'gradient'
 rho12(1:2)        =  1., 1.
 mu12(1:2)         =  0.01, 0.01
 ka12(1:2,1)       =  0.01, 0.01
@@ -401,6 +402,7 @@ This line sets the **initial scalar field**. The following options are available
 * `uni`: uniform scalar field equal to `sref`, the mean of the boundary values along Z (or `scalf`, if the scalar is forced: see below)
 * `cou`: linearly varying scalar field from bottom (`z = 0`) to top   (`z = l(3)`)
 * `cos`: one cosine wave of unit amplitude along X (along Y with the suffix `-x`), uniform along the other directions
+* `cos4t`: `cos(4*theta)`, with `theta` the polar angle about the centre of the X-Z plane (of the Y-Z plane with the suffix `-x`), uniform along the other direction; with a surface tension that varies with the scalar, it holds a drop at the centre of the plane at rest (see `tests/marangoni_drop`)
 * `dhc`: linearly varying scalar field from left   (`x = 0`) to right (`x = l(1)`); with the suffix `-x`, i.e., `dhc-x`, the field varies along Y instead, for a cavity in the Y-Z plane
 
 See `initflow.f90` for more details.
@@ -542,19 +544,21 @@ The contact line moves with the flow next to the wall.
 <a id="properties"></a>
 
 ```fortran
-sigma           = 1.
-dsigma_ds       = 0., s_ref = 0.
-rho12(1:2)      = 10., 1.
-mu12(1:2)       = 1.e-2, 1.e-3
-ka12(1:2,1)     = 0.01, 0.01
-cp12(1:2,1)     = 1., 1.
-beta12(1:2)     = 0., 0.
+sigma             = 1.
+dsigma_ds         = 0., s_ref = 0.
+marangoni_normals = 'gradient'
+rho12(1:2)        = 10., 1.
+mu12(1:2)         = 1.e-2, 1.e-3
+ka12(1:2,1)       = 0.01, 0.01
+cp12(1:2,1)       = 1., 1.
+beta12(1:2)       = 0., 0.
 ```
 
 These lines specify the physical and transport properties of the two-phase system.
 
 * `sigma` sets the value of the surface tension coefficient at the two-phase interface.
 * `dsigma_ds` and `s_ref` make the surface tension vary linearly with the first scalar (e.g., the temperature): `sigma + dsigma_ds*(s - s_ref)`; the default, `dsigma_ds = 0.`, is a constant surface tension. It requires `nscal > 0` (see below).
+* `marangoni_normals` sets the interface normal of the tangential force of the variation of the surface tension (see below).
 * `rho12` sets the value of the density of each phase, which must be positive. (Note: the initial conditions assume `rho12(1)` as the densest phase)
 * `mu12` sets the value of the dynamic viscosity of each phase.
 * `ka12` sets the value of the thermal conductivity of each phase, for each scalar (last subscript).
@@ -562,6 +566,16 @@ These lines specify the physical and transport properties of the two-phase syste
 * `beta12` sets the value of the thermal expansion coefficient of each phase.
 
 With `dsigma_ds /= 0.`, the gradient of the surface tension along the interface drives a flow (Marangoni or thermocapillary effect): the normal and tangential forces of the variation of the surface tension are added to the force of `sigma`, the tangential one weighted with the local viscosity over the mean viscosity of the two phases. Choose `s_ref` close to the mean value of the scalar at the interface. See the examples `thermocapillary_migration_2d` and `thermocapillary_migration_3d`.
+
+The tangential force is directed along the interface with the normal set by `marangoni_normals`:
+
+* `'compact'`: the gradient of the phase indicator averaged over the vertices of the face (default with `plic`);
+* `'hf'`: the normals of the height functions, computed along with the curvature; only with `ifc_reconstruction = 'plic'`;
+* `'gradient'`: the gradient of the phase indicator at the face, as in earlier versions (default with `acdi` and `thinc`, whose smooth profile makes it about as accurate as `'compact'`).
+
+With the viscosity limiter (`is_visc_limiter`, see below) and different viscosities of the two fluids, the first two may give larger errors than `'gradient'`.
+
+Note: with the geometric volume-of-fluid method, prefer the default arithmetic interpolation of the viscosity when Marangoni stresses matter and the viscosity ratio is 100 or more: with the harmonic one (`is_harmonic_interpolation = T`, see the `&numerics` namelist), the interface slips by an amount that grows with the viscosity ratio wherever it does not lie on a cell face.
 
 By default, viscosity and thermal conductivity are interpolated arithmetically between the two phases. The input `is_harmonic_interpolation = T` (`&numerics` namelist, see below) switches both properties to harmonic phase interpolation.
 
@@ -652,16 +666,16 @@ is_visc_limiter = F
 
 `is_impdiff`, if true and with `is_impdiff_1d = F`, enables the **implicit temporal integration of the diffusion in all directions**, so that the time step is not restricted by the diffusion terms. Its form follows the pressure solver of the build (see [`INFO_COMPILING.md`](INFO_COMPILING.md)):
 
-* with the FFT-based solver (`CONSTANT_COEFFS_POISSON=1`, the default), **with constant coefficients**: the term integrated implicitly is the Laplacian of each velocity component (and of the scalar) times a reference diffusivity, the largest kinematic viscosity (thermal diffusivity) of the two fluids, and the remainder of the diffusion terms is integrated explicitly. The three (four, with a scalar) Helmholtz equations are solved with the FFT-based solver, as in *CaNS*, on CPUs and GPUs, with the same restrictions on the boundary conditions. This splitting is exact for a single-phase flow. With two fluids, the reference value must be the largest one for stability, so that the fluid with the smaller kinematic viscosity is integrated somewhat less accurately at time steps well beyond the explicit limit: in tests with rising bubbles at 10 times that limit, the errors were up to 4 times those of the integration with the local properties for a contrast of 100 between the kinematic viscosities, and similar for a contrast of 10.
+* with the FFT-based solver (`CONSTANT_COEFFS_POISSON=1`, the default), **with constant coefficients**: the term integrated implicitly is the Laplacian of each velocity component (and of the scalar) times a reference diffusivity, the largest kinematic viscosity (thermal diffusivity) of the two fluids, and the remainder of the diffusion terms is integrated explicitly. The three (four, with a scalar) Helmholtz equations are solved with the FFT-based solver, as in *CaNS*, on CPUs and GPUs, with the same restrictions on the boundary conditions. This splitting is exact for a single-phase flow. With two fluids, the reference value must be the largest one for stability, so that the fluid with the smaller kinematic viscosity is integrated somewhat less accurately at time steps well beyond the explicit limit. Even so, the splitting is not unconditionally stable with two fluids: next to the interface, the discrete diffusion pairs the conductivity interpolated to a cell face with the heat capacity of the cell (and the viscosity interpolated to a cell edge with the density of the velocity control volume), and where one phase has both the larger conductivity and the larger heat capacity, the resulting diffusivity can exceed the reference several times, up to `(ka1 + ka2)/(2*rho2*cp2)`. The time step may then be limited to about the explicit one: check that it is within the stable range (`dtmax`, see the `&dns` namelist), or use the variable-coefficient implicit diffusion of the HYPRE build. For the momentum, the viscosity limiter (`is_visc_limiter`, see below) prevents this.
 * with the HYPRE solver (`CONSTANT_COEFFS_POISSON=0`), **with variable coefficients**: the terms integrated implicitly are the diffusion of each velocity component due to its own gradient, and that of the scalar, with the local properties of the mixture, as for `is_impdiff_1d = T` but in all directions; the other viscous terms remain explicit. The three (four) linear systems are solved with HYPRE, with the second entry of the inputs of the `&hypre` namelist (see below); their unknown is the change of the field due to the implicit terms, so that the tolerance is relative to the size of the diffusive update.
 
 In both cases the interface regularization remains explicit.
 
-Note: at time steps beyond the explicit limit of the diffusion terms, other errors may take over. In particular, the error of the constant-coefficient pressure splitting (`CONSTANT_COEFFS_POISSON=1`) grows with the time step and the density ratio: at a density ratio of 1000 it dominated the tests above, for all the implicit options, and was absent with the variable-coefficient pressure solver.
+Note: at time steps beyond the explicit limit of the diffusion terms, other errors may take over. In particular, the error of the constant-coefficient pressure splitting (`CONSTANT_COEFFS_POISSON=1`) grows with the time step and the density ratio: at large density ratios it can dominate, for all the implicit options; it is absent with the variable-coefficient pressure solver.
 
 Note: `is_impdiff` is set to true automatically with `is_impdiff_1d = T`.
 
-`is_harmonic_interpolation`, if true, interpolates the viscosity and the thermal conductivity between the two fluids **harmonically** instead of arithmetically (care should be taken if one of the conductivities is zero).
+`is_harmonic_interpolation`, if true, interpolates the viscosity and the thermal conductivity between the two fluids **harmonically** instead of arithmetically. The viscosities must then be positive. A conductivity may be zero: if it vanishes in one fluid, the interpolated conductivity vanishes wherever that fluid is present; if it vanishes in both, the scalar does not diffuse.
 
 `is_visc_limiter`, if true, **limits the viscosity next to the interface**: the viscosity interpolated to a cell edge or centre is bounded such that the kinematic viscosity, relative to the lightest momentum control volume around it, does not exceed that of the phase that dominates there. Without it, a sharp interface can pair the viscosity of the heavy fluid with the density of the light one, and explicit diffusion goes unstable at large viscosity and density ratios. It is true by default with the geometric volume-of-fluid method (`ifc_reconstruction = 'plic'`), whose interface is sharp, and false otherwise. With implicit diffusion, the limiter acts on the terms that are integrated explicitly: the implicit operators of `is_impdiff_1d = T` and of the variable-coefficient solver keep the viscosity as interpolated.
 

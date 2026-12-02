@@ -539,6 +539,8 @@ module mod_initflow
       s1d(:) = sref
     case('cos') ! one cosine wave along x (or along y, with the suffix -x)
       s1d(:) = 0._rp
+    case('cos4t') ! cos(4*theta), theta the polar angle about the centre of the x-z plane (or y-z, with the suffix -x)
+      s1d(:) = 0._rp
     case('zer')
       s1d(:) = 0._rp
     case default
@@ -563,6 +565,17 @@ module mod_initflow
             ii = merge(i,j,ia == 1)+lo(ia)-1
             xx = (ii-0.5)*dl(ia)/l(ia)
             s(i,j,k) = cos(2._rp*acos(-1._rp)*xx)
+          end do
+        end do
+      end do
+    end if
+    if(trim(ini) == 'cos4t') then
+      do k=1,n(3)
+        do j=1,n(2)
+          do i=1,n(1)
+            ii = merge(i,j,ia == 1)+lo(ia)-1
+            xx = atan2(zc(k)-0.5*l(3),(ii-0.5)*dl(ia)-0.5*l(ia))
+            s(i,j,k) = cos(4._rp*xx)
           end do
         end do
       end do

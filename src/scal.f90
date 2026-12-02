@@ -7,7 +7,8 @@
 module mod_scal
   use, intrinsic :: iso_c_binding, only: C_PTR
   use mpi
-  use mod_param          , only: is_harmonic_interpolation,is_ifc_split
+  use mod_impdiff        , only: visc_coeffs
+  use mod_param          , only: is_ifc_split,psi_eps
   use mod_solve_helmholtz, only: rhs_bound
   use mod_types
   implicit none
@@ -53,16 +54,11 @@ module mod_scal
     real(rp) :: kaxp,kaxm,kayp,kaym,kazp,kazm
     real(rp) :: psixp,psixm,psiyp,psiym,psizp,psizm
     real(rp) :: ka,dka,rhocp,drhocp,dxi,dyi
-    logical  :: is_adv,is_harm
+    integer  :: itp
+    logical  :: is_adv
     !
     is_adv = .not.is_ifc_split ! (otherwise, advection is computed in `scal_a_cons` or along with the phase indicator)
-    is_harm = is_harmonic_interpolation
-    if(is_harm) then
-      ! N.b.: care should be taken if one of the conductivities is zero.
-      ka = 1._rp/ka12(2); dka = 1._rp/ka12(1)-1._rp/ka12(2)
-    else
-      ka    = ka12(2)   ; dka    = ka12(1)-ka12(2)
-    end if
+    call visc_coeffs(ka12,ka,dka,itp) ! (the conductivity is interpolated as the viscosity)
     rhocp = rhocp12(2); drhocp = rhocp12(1)-rhocp12(2)
     dxi = dli(1); dyi = dli(2)
     !
@@ -94,20 +90,12 @@ module mod_scal
           psiym = 0.5*(psi(i,j  ,k)+psi(i,j-1,k))
           psizp = 0.5*(psi(i,j,k+1)+psi(i,j,k  ))
           psizm = 0.5*(psi(i,j,k  )+psi(i,j,k-1))
-          kaxp = ka+dka*psixp
-          kaxm = ka+dka*psixm
-          kayp = ka+dka*psiyp
-          kaym = ka+dka*psiym
-          kazp = ka+dka*psizp
-          kazm = ka+dka*psizm
-          if(is_harm) then
-            kaxp = 1._rp/kaxp
-            kaxm = 1._rp/kaxm
-            kayp = 1._rp/kayp
-            kaym = 1._rp/kaym
-            kazp = 1._rp/kazp
-            kazm = 1._rp/kazm
-          end if
+          kaxp = visc(itp,ka,dka,psixp)
+          kaxm = visc(itp,ka,dka,psixm)
+          kayp = visc(itp,ka,dka,psiyp)
+          kaym = visc(itp,ka,dka,psiym)
+          kazp = visc(itp,ka,dka,psizp)
+          kazm = visc(itp,ka,dka,psizm)
           !
           dsdxp = (s(i+1,j,k)-s(i  ,j,k))*dxi
           dsdxm = (s(i  ,j,k)-s(i-1,j,k))*dxi
@@ -201,16 +189,10 @@ module mod_scal
     integer :: i,j,k,nx,ny,nz
     real(rp) :: dxi,dyi,lx,ly,lz
     real(rp) :: ka,dka,psip
-    logical  :: is_harm
+    integer  :: itp
     integer :: ierr
     !
-    is_harm = is_harmonic_interpolation
-    if(is_harm) then
-      ! N.b.: care should be taken if one of the conductivities is zero.
-      ka = 1._rp/ka12(2); dka = 1._rp/ka12(1)-1._rp/ka12(2)
-    else
-      ka = ka12(2); dka = ka12(1)-ka12(2)
-    end if
+    call visc_coeffs(ka12,ka,dka,itp)
     !
     nx = n(1); ny = n(2); nz = n(3)
     dxi = dli(1); dyi = dli(2)
@@ -226,8 +208,7 @@ module mod_scal
         do j=1,ny
           dsdxp = (s(i+1,j,k)-s(i  ,j,k))*dxi
           psip = 0.5*(psi(i+1,j,k)+psi(i,j,k))
-          kaxp = ka+dka*psip
-          if(is_harm) kaxp = 1._rp/kaxp
+          kaxp = visc(itp,ka,dka,psip)
           flux_x = flux_x + kaxp*dsdxp/(dyi*dzfi(k)*ly*lz)
         end do
       end do
@@ -240,8 +221,7 @@ module mod_scal
         do j=1,ny
           dsdxm = (s(i  ,j,k)-s(i-1,j,k))*dxi
           psip = 0.5*(psi(i,j,k)+psi(i-1,j,k))
-          kaxm = ka+dka*psip
-          if(is_harm) kaxm = 1._rp/kaxm
+          kaxm = visc(itp,ka,dka,psip)
           flux_x = flux_x - kaxm*dsdxm/(dyi*dzfi(k)*ly*lz)
         end do
       end do
@@ -259,8 +239,7 @@ module mod_scal
         do i=1,nx
           dsdyp = (s(i,j+1,k)-s(i,j  ,k))*dyi
           psip = 0.5*(psi(i,j+1,k)+psi(i,j,k))
-          kayp = ka+dka*psip
-          if(is_harm) kayp = 1._rp/kayp
+          kayp = visc(itp,ka,dka,psip)
           flux_y = flux_y + kayp*dsdyp/(dxi*dzfi(k)*lx*lz)
         end do
       end do
@@ -273,8 +252,7 @@ module mod_scal
         do i=1,nx
           dsdym = (s(i,j  ,k)-s(i,j-1,k))*dyi
           psip = 0.5*(psi(i,j,k)+psi(i,j-1,k))
-          kaym = ka+dka*psip
-          if(is_harm) kaym = 1._rp/kaym
+          kaym = visc(itp,ka,dka,psip)
           flux_y = flux_y - kaym*dsdym/(dxi*dzfi(k)*lx*lz)
         end do
       end do
@@ -292,8 +270,7 @@ module mod_scal
         do i=1,nx
           dsdzp = (s(i,j,k+1)-s(i,j,k  ))*dzci(k  )
           psip = 0.5*(psi(i,j,k+1)+psi(i,j,k))
-          kazp = ka+dka*psip
-          if(is_harm) kazp = 1._rp/kazp
+          kazp = visc(itp,ka,dka,psip)
           flux_z = flux_z + kazp*dsdzp/(dxi*dyi*lx*ly)
         end do
       end do
@@ -306,8 +283,7 @@ module mod_scal
         do i=1,nx
           dsdzm = (s(i,j,k  )-s(i,j,k-1))*dzci(k-1)
           psip = 0.5*(psi(i,j,k)+psi(i,j,k-1))
-          kazm = ka+dka*psip
-          if(is_harm) kazm = 1._rp/kazm
+          kazm = visc(itp,ka,dka,psip)
           flux_z = flux_z - kazm*dsdzm/(dxi*dyi*lx*ly)
         end do
       end do
@@ -359,4 +335,25 @@ module mod_scal
     mean_rhocp_s = means(1)
     mean_rhocp   = means(2)
   end subroutine cmpt_scal_mean
+  !
+  pure real(rp) function visc(itp,mu,dmu,psi)
+    !
+    ! copy of `visc` of `mod_impdiff`, such that it is inlined in the kernels of this module
+    !
+    !$acc routine seq
+    !$omp declare target
+    implicit none
+    integer , intent(in) :: itp
+    real(rp), intent(in) :: mu,dmu,psi
+    select case(itp)
+    case(1)
+      visc = 1._rp/(mu+dmu*psi)
+    case(2)
+      visc = merge(mu,0._rp,psi <= psi_eps)
+    case(3)
+      visc = merge(mu,0._rp,psi >= 1._rp-psi_eps)
+    case default
+      visc = mu+dmu*psi
+    end select
+  end function visc
 end module mod_scal

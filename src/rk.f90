@@ -31,7 +31,7 @@ module mod_rk
                 surfx_n,surfy_n,surfz_n,surfx_o,surfy_o,surfz_o, &
 #endif
                 psio,psiflx_x,psiflx_y,psiflx_z,is_first,wall_force_old,dudtrko,dvdtrko,dwdtrko,u,v,w,force_balance, &
-                wall_force_imp,uadv,vadv,wadv,fsx,fsy,fsz,mfields)
+                wall_force_imp,uadv,vadv,wadv,fsx,fsy,fsz,mfields,normx,normy,normz)
     !
     ! AB2 scheme for time integration of the momentum equations
     !
@@ -48,7 +48,9 @@ module mod_rk
     ! fraction instead, and `uadv`, `vadv`, `wadv` is the transported velocity
     !
     ! with several markers, `fsx`, `fsy`, `fsz` is the surface tension force summed over them (see `mom_xyz_oth`),
-    ! and `mfields` points to the phase indicator and curvature of each (see `mom_xyz_marangoni`)
+    ! and `mfields` points to the phase indicator, curvature and normals of each (see `mom_xyz_marangoni`)
+    !
+    ! `normx`, `normy`, `normz` are the interface normals (absent with `plic`, unless `marangoni_normals = 'hf'`)
     !
     implicit none
     real(rp), intent(in   ), dimension(2) :: rkpar
@@ -83,6 +85,7 @@ module mod_rk
     real(rp), intent(in   ), dimension(1-nh_v:,1-nh_v:,1-nh_v:), optional :: uadv,vadv,wadv
     real(rp), intent(in   ), dimension(:,:,:), optional :: fsx,fsy,fsz
     type(marker_fields), intent(in   ), dimension(:), optional :: mfields
+    real(rp), intent(in   ), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz
     real(rp), allocatable, dimension(:,:,:), save :: dudtrk,dvdtrk,dwdtrk
     real(rp) :: rho,drho,rhox_n,rhox_p,rhoy_n,rhoy_p,rhoz_n,rhoz_p
     real(rp), save, dimension(3) :: bforce_eff
@@ -248,11 +251,17 @@ module mod_rk
     end if
     if(dsigma_ds /= 0._rp .and. .not.present(mfields)) then
       call mom_xyz_marangoni(n,nh_v,nh_s,nh_psi,nh_ifc,nh_g,dli,dzci,wzc,rho12,mu12,dsigma_ds,s_ref, &
-                             psi,psi,kappa,s,factor12,u,v,w)
+                             psi,psi,kappa,s,factor12,u,v,w,normx,normy,normz)
     else if(dsigma_ds /= 0._rp) then
       do m=1,size(mfields)
-        call mom_xyz_marangoni(n,nh_v,nh_s,nh_psi,nh_ifc,nh_g,dli,dzci,wzc,rho12,mu12,dsigma_ds,s_ref, &
-                               psi,mfields(m)%psi,mfields(m)%kappa,s,factor12,u,v,w)
+        if(associated(mfields(m)%normx)) then ! (not all compilers take a disassociated pointer as absent)
+          call mom_xyz_marangoni(n,nh_v,nh_s,nh_psi,nh_ifc,nh_g,dli,dzci,wzc,rho12,mu12,dsigma_ds,s_ref, &
+                                 psi,mfields(m)%psi,mfields(m)%kappa,s,factor12,u,v,w, &
+                                 mfields(m)%normx,mfields(m)%normy,mfields(m)%normz)
+        else
+          call mom_xyz_marangoni(n,nh_v,nh_s,nh_psi,nh_ifc,nh_g,dli,dzci,wzc,rho12,mu12,dsigma_ds,s_ref, &
+                                 psi,mfields(m)%psi,mfields(m)%kappa,s,factor12,u,v,w)
+        end if
       end do
     end if
     if(dsigma_ds /= 0._rp .and. any(is_forced(:))) then

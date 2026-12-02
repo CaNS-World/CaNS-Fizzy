@@ -112,6 +112,8 @@ integer , protected :: nmarker ! number of markers (phase fields) that the dispe
 logical , protected :: is_sdf_normals ! normals (and THINC/QQ reconstruction) from a signed-distance function
 logical , protected :: is_brackbill_normalization ! density-based scaling of the surface tension force (Brackbill et al.)
 logical , protected :: is_hf_normals  ! normals of the geometric reconstruction from height functions
+character(len=10), protected :: marangoni_normals ! normal of the tangential Marangoni force: 'compact' (default with
+                                                  ! 'plic'), 'hf' (height functions, with 'plic') or 'gradient'
 logical , protected :: is_ifc_acdi,is_ifc_thinc,is_ifc_plic,is_ifc_split,is_vof_sweep_transport ! not inputs
 real(rp), protected               :: rho0 ! not an input
 real(rp), protected               :: visc0 ! reference diffusivities of the constant-coefficient implicit diffusion
@@ -232,6 +234,7 @@ contains
                         ifc_reconstruction,ifc_advection,ifc_transport, &
                         nmarker, &
                         is_sdf_normals,is_hf_normals, &
+                        marangoni_normals, &
                         is_brackbill_normalization
     namelist /numerics/ &
                        is_impdiff,is_impdiff_1d, &
@@ -280,6 +283,7 @@ contains
     ifc_reconstruction = 'acdi'; ifc_advection = ''; ifc_transport = ''
     nmarker = 1
     is_sdf_normals = .true.; is_hf_normals = .false.
+    marangoni_normals = '' ! (default set below)
     is_brackbill_normalization = .true.
     !
     ! use a custom input file if one was provided on the command line
@@ -486,6 +490,7 @@ contains
       if(ifc_advection == '') ifc_advection = merge('split','ab2  ',is_ifc_plic)
       is_ifc_split = ifc_advection == 'split'
       if(ifc_transport == '') ifc_transport = merge('one-step','ab2     ',is_ifc_split)
+      if(marangoni_normals == '') marangoni_normals = merge('compact ','gradient',is_ifc_plic)
       is_vof_sweep_transport = ifc_transport == 'sweeps'
       if(is_ifc_plic) is_sdf_normals = .false. ! no signed-distance function with the geometric reconstruction
       if(psi_thickness_factor < 0.) psi_thickness_factor = merge(0.51_rp,0.50_rp,is_ifc_acdi) ! 0.25?
