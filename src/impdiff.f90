@@ -23,7 +23,7 @@ module mod_impdiff
   ! the viscosity limiter (`is_visc_limiter`) only acts on the terms that are integrated explicitly
   !
   use mpi
-  use mod_param    , only: is_impdiff_1d,is_harmonic_interpolation
+  use mod_param    , only: is_impdiff_1d,is_harmonic_interpolation,psi_eps
 #if !defined(_CONSTANT_COEFFS_POISSON)
   use mod_solver_vc, only: solver_vc_helmholtz
 #endif
@@ -36,7 +36,8 @@ module mod_impdiff
          impdiff_vc_mom_rhs,impdiff_vc_mom_updt,impdiff_vc_mom_solve, &
          impdiff_vc_scal_rhs,impdiff_vc_scal_updt,impdiff_vc_scal_solve, &
 #endif
-         impdiff_wall_force,impdiff_updt_forcing,impdiff_wall_heat,impdiff_updt_forcing_s
+         impdiff_wall_force,impdiff_updt_forcing,impdiff_wall_heat,impdiff_updt_forcing_s, &
+         visc_coeffs
   real(rp), allocatable, dimension(:,:,:), save :: cw              ! work array of the line solver
   real(rp), allocatable, dimension(:,:,:), save :: dud,dvd,dwd,dsd ! implicit terms at the old time level
 #if !defined(_CONSTANT_COEFFS_POISSON)
@@ -59,26 +60,26 @@ module mod_impdiff
     real(rp), intent(in   ), dimension(1-nh_v:,1-nh_v:,1-nh_v:) :: u,v,w
     real(rp), intent(inout), dimension(:,:,:) :: dudt,dvdt,dwdt
     real(rp) :: mu,dmu,muzp,muzm
-    logical  :: is_harm
+    integer  :: itp
     integer  :: i,j,k
     !
     if(.not.allocated(dud)) then
       allocate(dud(n(1),n(2),n(3)),dvd(n(1),n(2),n(3)),dwd(n(1),n(2),n(3)))
       !$acc enter data create(dud,dvd,dwd) async(1)
     end if
-    call visc_coeffs(mu12,mu,dmu,is_harm)
+    call visc_coeffs(mu12,mu,dmu,itp)
     !$acc parallel loop collapse(3) default(present) private(muzp,muzm) async(1)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
-          muzp = visc(is_harm,mu,dmu,0.25*(psi(i,j,k)+psi(i+1,j,k)+psi(i,j,k+1)+psi(i+1,j,k+1)))
-          muzm = visc(is_harm,mu,dmu,0.25*(psi(i,j,k)+psi(i+1,j,k)+psi(i,j,k-1)+psi(i+1,j,k-1)))
+          muzp = visc(itp,mu,dmu,0.25*(psi(i,j,k)+psi(i+1,j,k)+psi(i,j,k+1)+psi(i+1,j,k+1)))
+          muzm = visc(itp,mu,dmu,0.25*(psi(i,j,k)+psi(i+1,j,k)+psi(i,j,k-1)+psi(i+1,j,k-1)))
           dud(i,j,k) = dzfi(k)*((u(i,j,k+1)-u(i,j,k))*dzci(k)*muzp-(u(i,j,k)-u(i,j,k-1))*dzci(k-1)*muzm)
-          muzp = visc(is_harm,mu,dmu,0.25*(psi(i,j,k)+psi(i,j+1,k)+psi(i,j+1,k+1)+psi(i,j,k+1)))
-          muzm = visc(is_harm,mu,dmu,0.25*(psi(i,j,k)+psi(i,j+1,k)+psi(i,j+1,k-1)+psi(i,j,k-1)))
+          muzp = visc(itp,mu,dmu,0.25*(psi(i,j,k)+psi(i,j+1,k)+psi(i,j+1,k+1)+psi(i,j,k+1)))
+          muzm = visc(itp,mu,dmu,0.25*(psi(i,j,k)+psi(i,j+1,k)+psi(i,j+1,k-1)+psi(i,j,k-1)))
           dvd(i,j,k) = dzfi(k)*((v(i,j,k+1)-v(i,j,k))*dzci(k)*muzp-(v(i,j,k)-v(i,j,k-1))*dzci(k-1)*muzm)
-          muzp = visc(is_harm,mu,dmu,psi(i,j,k+1))
-          muzm = visc(is_harm,mu,dmu,psi(i,j,k  ))
+          muzp = visc(itp,mu,dmu,psi(i,j,k+1))
+          muzm = visc(itp,mu,dmu,psi(i,j,k  ))
           dwd(i,j,k) = dzci(k)*(2.*(w(i,j,k+1)-w(i,j,k))*dzfi(k+1)*muzp-2.*(w(i,j,k)-w(i,j,k-1))*dzfi(k)*muzm)
           dudt(i,j,k) = dudt(i,j,k) - dud(i,j,k)
           dvdt(i,j,k) = dvdt(i,j,k) - dvd(i,j,k)
@@ -311,11 +312,11 @@ module mod_impdiff
     real(rp), intent(in ), dimension(1-nh_v:,1-nh_v:,1-nh_v:) :: u,v,w
     real(rp), intent(out), dimension(:,:,:) :: bu,bv,bw
     real(rp) :: mu,dmu,dxi2,dyi2,muxp,muxm,muyp,muym,muzp,muzm
-    logical  :: is_harm
+    integer  :: itp
     real(rp) :: c_ccc,c_pcc,c_mcc,c_cpc,c_cmc,c_ccp,c_ccm,c_ppc,c_pmc,c_mpc,c_pcp,c_pcm,c_mcp,c_cpp,c_cpm,c_cmp
     integer  :: i,j,k
     !
-    call visc_coeffs(mu12,mu,dmu,is_harm)
+    call visc_coeffs(mu12,mu,dmu,itp)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
     !$acc parallel loop collapse(3) default(present) &
     !$acc private(muxp,muxm,muyp,muym,muzp,muzm,c_ccc,c_pcc,c_mcc,c_cpc,c_cmc,c_ccp,c_ccm,c_ppc,c_pmc,c_mpc,c_pcp,c_pcm) &
@@ -340,32 +341,32 @@ module mod_impdiff
           c_cpm = psi(i  ,j+1,k-1)
           c_cmp = psi(i  ,j-1,k+1)
           !
-          muxp = visc(is_harm,mu,dmu,c_pcc)
-          muxm = visc(is_harm,mu,dmu,c_ccc)
-          muyp = visc(is_harm,mu,dmu,0.25*(c_ccc+c_cpc+c_ppc+c_pcc))
-          muym = visc(is_harm,mu,dmu,0.25*(c_ccc+c_cmc+c_pmc+c_pcc))
-          muzp = visc(is_harm,mu,dmu,0.25*(c_ccc+c_pcc+c_ccp+c_pcp))
-          muzm = visc(is_harm,mu,dmu,0.25*(c_ccc+c_pcc+c_ccm+c_pcm))
+          muxp = visc(itp,mu,dmu,c_pcc)
+          muxm = visc(itp,mu,dmu,c_ccc)
+          muyp = visc(itp,mu,dmu,0.25*(c_ccc+c_cpc+c_ppc+c_pcc))
+          muym = visc(itp,mu,dmu,0.25*(c_ccc+c_cmc+c_pmc+c_pcc))
+          muzp = visc(itp,mu,dmu,0.25*(c_ccc+c_pcc+c_ccp+c_pcp))
+          muzm = visc(itp,mu,dmu,0.25*(c_ccc+c_pcc+c_ccm+c_pcm))
           bu(i,j,k) = 2.*dxi2*((u(i+1,j,k)-u(i,j,k))*muxp-(u(i,j,k)-u(i-1,j,k))*muxm) + &
                          dyi2*((u(i,j+1,k)-u(i,j,k))*muyp-(u(i,j,k)-u(i,j-1,k))*muym) + &
                       dzfi(k)*((u(i,j,k+1)-u(i,j,k))*dzci(k)*muzp-(u(i,j,k)-u(i,j,k-1))*dzci(k-1)*muzm)
           !
-          muxp = visc(is_harm,mu,dmu,0.25*(c_ccc+c_pcc+c_ppc+c_cpc))
-          muxm = visc(is_harm,mu,dmu,0.25*(c_ccc+c_mcc+c_mpc+c_cpc))
-          muyp = visc(is_harm,mu,dmu,c_cpc)
-          muym = visc(is_harm,mu,dmu,c_ccc)
-          muzp = visc(is_harm,mu,dmu,0.25*(c_ccc+c_cpc+c_cpp+c_ccp))
-          muzm = visc(is_harm,mu,dmu,0.25*(c_ccc+c_cpc+c_cpm+c_ccm))
+          muxp = visc(itp,mu,dmu,0.25*(c_ccc+c_pcc+c_ppc+c_cpc))
+          muxm = visc(itp,mu,dmu,0.25*(c_ccc+c_mcc+c_mpc+c_cpc))
+          muyp = visc(itp,mu,dmu,c_cpc)
+          muym = visc(itp,mu,dmu,c_ccc)
+          muzp = visc(itp,mu,dmu,0.25*(c_ccc+c_cpc+c_cpp+c_ccp))
+          muzm = visc(itp,mu,dmu,0.25*(c_ccc+c_cpc+c_cpm+c_ccm))
           bv(i,j,k) =    dxi2*((v(i+1,j,k)-v(i,j,k))*muxp-(v(i,j,k)-v(i-1,j,k))*muxm) + &
                       2.*dyi2*((v(i,j+1,k)-v(i,j,k))*muyp-(v(i,j,k)-v(i,j-1,k))*muym) + &
                       dzfi(k)*((v(i,j,k+1)-v(i,j,k))*dzci(k)*muzp-(v(i,j,k)-v(i,j,k-1))*dzci(k-1)*muzm)
           !
-          muxp = visc(is_harm,mu,dmu,0.25*(c_ccc+c_pcc+c_ccp+c_pcp))
-          muxm = visc(is_harm,mu,dmu,0.25*(c_ccc+c_mcc+c_ccp+c_mcp))
-          muyp = visc(is_harm,mu,dmu,0.25*(c_ccc+c_cpc+c_ccp+c_cpp))
-          muym = visc(is_harm,mu,dmu,0.25*(c_ccc+c_cmc+c_ccp+c_cmp))
-          muzp = visc(is_harm,mu,dmu,c_ccp)
-          muzm = visc(is_harm,mu,dmu,c_ccc)
+          muxp = visc(itp,mu,dmu,0.25*(c_ccc+c_pcc+c_ccp+c_pcp))
+          muxm = visc(itp,mu,dmu,0.25*(c_ccc+c_mcc+c_ccp+c_mcp))
+          muyp = visc(itp,mu,dmu,0.25*(c_ccc+c_cpc+c_ccp+c_cpp))
+          muym = visc(itp,mu,dmu,0.25*(c_ccc+c_cmc+c_ccp+c_cmp))
+          muzp = visc(itp,mu,dmu,c_ccp)
+          muzm = visc(itp,mu,dmu,c_ccc)
           bw(i,j,k) =    dxi2*((w(i+1,j,k)-w(i,j,k))*muxp-(w(i,j,k)-w(i-1,j,k))*muxm) + &
                          dyi2*((w(i,j+1,k)-w(i,j,k))*muyp-(w(i,j,k)-w(i,j-1,k))*muym) + &
                       2.*dzci(k)*((w(i,j,k+1)-w(i,j,k))*dzfi(k+1)*muzp-(w(i,j,k)-w(i,j,k-1))*dzfi(k)*muzm)
@@ -492,21 +493,21 @@ module mod_impdiff
     real(rp), intent(in ), dimension(1-nh_s:,1-nh_s:,1-nh_s:) :: s
     real(rp), intent(out), dimension(:,:,:) :: bs
     real(rp) :: ka,dka,dxi2,dyi2,kaxp,kaxm,kayp,kaym,kazp,kazm
-    logical  :: is_harm
+    integer  :: itp
     integer  :: i,j,k
     !
-    call visc_coeffs(ka12,ka,dka,is_harm)
+    call visc_coeffs(ka12,ka,dka,itp)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
     !$acc parallel loop collapse(3) default(present) private(kaxp,kaxm,kayp,kaym,kazp,kazm) async(1)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
-          kaxp = visc(is_harm,ka,dka,0.5*(psi(i+1,j,k)+psi(i,j,k)))
-          kaxm = visc(is_harm,ka,dka,0.5*(psi(i-1,j,k)+psi(i,j,k)))
-          kayp = visc(is_harm,ka,dka,0.5*(psi(i,j+1,k)+psi(i,j,k)))
-          kaym = visc(is_harm,ka,dka,0.5*(psi(i,j-1,k)+psi(i,j,k)))
-          kazp = visc(is_harm,ka,dka,0.5*(psi(i,j,k+1)+psi(i,j,k)))
-          kazm = visc(is_harm,ka,dka,0.5*(psi(i,j,k-1)+psi(i,j,k)))
+          kaxp = visc(itp,ka,dka,0.5*(psi(i+1,j,k)+psi(i,j,k)))
+          kaxm = visc(itp,ka,dka,0.5*(psi(i-1,j,k)+psi(i,j,k)))
+          kayp = visc(itp,ka,dka,0.5*(psi(i,j+1,k)+psi(i,j,k)))
+          kaym = visc(itp,ka,dka,0.5*(psi(i,j-1,k)+psi(i,j,k)))
+          kazp = visc(itp,ka,dka,0.5*(psi(i,j,k+1)+psi(i,j,k)))
+          kazm = visc(itp,ka,dka,0.5*(psi(i,j,k-1)+psi(i,j,k)))
           bs(i,j,k) = dxi2*((s(i+1,j,k)-s(i,j,k))*kaxp-(s(i,j,k)-s(i-1,j,k))*kaxm) + &
                       dyi2*((s(i,j+1,k)-s(i,j,k))*kayp-(s(i,j,k)-s(i,j-1,k))*kaym) + &
                       dzfi(k)*((s(i,j,k+1)-s(i,j,k))*dzci(k)*kazp-(s(i,j,k)-s(i,j,k-1))*dzci(k-1)*kazm)
@@ -614,11 +615,12 @@ module mod_impdiff
     real(rp), intent(out  ), dimension(0:,:,:,:) :: coeffs
     real(rp), intent(inout), dimension(:,:,:)    :: rhs
     real(rp) :: rho,drho,mu,dmu,dxi2,dyi2,vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp
-    logical  :: is_harm,is_node
+    integer  :: itp
+    logical  :: is_node
     integer  :: ie,je,ke,bxm,bxp,bym,byp,bzm,bzp
     integer  :: i,j,k
     !
-    call visc_coeffs(mu12,mu,dmu,is_harm)
+    call visc_coeffs(mu12,mu,dmu,itp)
     rho = rho12(2); drho = rho12(1)-rho12(2)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
     !
@@ -642,25 +644,25 @@ module mod_impdiff
           !
           psic = 0.5*(psi(i,j,k)+psi(i+ie,j+je,k+ke))
           if(iq == 1) then
-            cxm = 2.*visc(is_harm,mu,dmu,psi(i  ,j,k))
-            cxp = 2.*visc(is_harm,mu,dmu,psi(i+1,j,k))
+            cxm = 2.*visc(itp,mu,dmu,psi(i  ,j,k))
+            cxp = 2.*visc(itp,mu,dmu,psi(i+1,j,k))
           else
-            cxm = visc(is_harm,mu,dmu,0.5*(psic+0.5*(psi(i-1,j,k)+psi(i-1+ie,j+je,k+ke))))
-            cxp = visc(is_harm,mu,dmu,0.5*(psic+0.5*(psi(i+1,j,k)+psi(i+1+ie,j+je,k+ke))))
+            cxm = visc(itp,mu,dmu,0.5*(psic+0.5*(psi(i-1,j,k)+psi(i-1+ie,j+je,k+ke))))
+            cxp = visc(itp,mu,dmu,0.5*(psic+0.5*(psi(i+1,j,k)+psi(i+1+ie,j+je,k+ke))))
           end if
           if(iq == 2) then
-            cym = 2.*visc(is_harm,mu,dmu,psi(i,j  ,k))
-            cyp = 2.*visc(is_harm,mu,dmu,psi(i,j+1,k))
+            cym = 2.*visc(itp,mu,dmu,psi(i,j  ,k))
+            cyp = 2.*visc(itp,mu,dmu,psi(i,j+1,k))
           else
-            cym = visc(is_harm,mu,dmu,0.5*(psic+0.5*(psi(i,j-1,k)+psi(i+ie,j-1+je,k+ke))))
-            cyp = visc(is_harm,mu,dmu,0.5*(psic+0.5*(psi(i,j+1,k)+psi(i+ie,j+1+je,k+ke))))
+            cym = visc(itp,mu,dmu,0.5*(psic+0.5*(psi(i,j-1,k)+psi(i+ie,j-1+je,k+ke))))
+            cyp = visc(itp,mu,dmu,0.5*(psic+0.5*(psi(i,j+1,k)+psi(i+ie,j+1+je,k+ke))))
           end if
           if(iq == 3) then
-            czm = 2.*visc(is_harm,mu,dmu,psi(i,j,k  ))
-            czp = 2.*visc(is_harm,mu,dmu,psi(i,j,k+1))
+            czm = 2.*visc(itp,mu,dmu,psi(i,j,k  ))
+            czp = 2.*visc(itp,mu,dmu,psi(i,j,k+1))
           else
-            czm = visc(is_harm,mu,dmu,0.5*(psic+0.5*(psi(i,j,k-1)+psi(i+ie,j+je,k-1+ke))))
-            czp = visc(is_harm,mu,dmu,0.5*(psic+0.5*(psi(i,j,k+1)+psi(i+ie,j+je,k+1+ke))))
+            czm = visc(itp,mu,dmu,0.5*(psic+0.5*(psi(i,j,k-1)+psi(i+ie,j+je,k-1+ke))))
+            czp = visc(itp,mu,dmu,0.5*(psic+0.5*(psi(i,j,k+1)+psi(i+ie,j+je,k+1+ke))))
           end if
           !
           ! metric terms, times the height of the control volume
@@ -958,20 +960,20 @@ module mod_impdiff
     real(rp), intent(in   ), dimension(1-nh_s:,1-nh_s:,1-nh_s:) :: s
     real(rp), intent(inout), dimension(:,:,:) :: dsdt
     real(rp) :: ka,dka,kazp,kazm
-    logical  :: is_harm
+    integer  :: itp
     integer  :: i,j,k
     !
     if(.not.allocated(dsd)) then
       allocate(dsd(n(1),n(2),n(3)))
       !$acc enter data create(dsd) async(1)
     end if
-    call visc_coeffs(ka12,ka,dka,is_harm)
+    call visc_coeffs(ka12,ka,dka,itp)
     !$acc parallel loop collapse(3) default(present) private(kazp,kazm) async(1)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
-          kazp = visc(is_harm,ka,dka,0.5*(psi(i,j,k+1)+psi(i,j,k  )))
-          kazm = visc(is_harm,ka,dka,0.5*(psi(i,j,k  )+psi(i,j,k-1)))
+          kazp = visc(itp,ka,dka,0.5*(psi(i,j,k+1)+psi(i,j,k  )))
+          kazm = visc(itp,ka,dka,0.5*(psi(i,j,k  )+psi(i,j,k-1)))
           dsd(i,j,k) = (kazp*(s(i,j,k+1)-s(i,j,k))*dzci(k)-kazm*(s(i,j,k)-s(i,j,k-1))*dzci(k-1))*dzfi(k)
           dsdt(i,j,k) = dsdt(i,j,k) - dsd(i,j,k)
         end do
@@ -1024,12 +1026,12 @@ module mod_impdiff
     real(rp), intent(inout), dimension(:,:,:) :: cw
     real(rp), intent(inout), dimension(1-nh:,1-nh:,1-nh:) :: p
     real(rp) :: rho,drho,mu,dmu,a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp
-    logical  :: is_harm
+    integer  :: itp
     real(rp) :: sgn0,sgn1,fac0,fac1
     integer  :: i,j,k,nz
     !
     nz = n(3)
-    call visc_coeffs(mu12,mu,dmu,is_harm)
+    call visc_coeffs(mu12,mu,dmu,itp)
     rho = rho12(2); drho = rho12(1)-rho12(2)
     !
     ! ghost values at the lower (0) and upper (1) boundaries: p(ghost) = sgn*p(interior) + fac (see `set_bc`)
@@ -1045,12 +1047,12 @@ module mod_impdiff
         !
         psim = 0.5*(psi(i,j,0)+psi(i+di,j+dj,0))
         psic = 0.5*(psi(i,j,1)+psi(i+di,j+dj,1))
-        muzm = visc(is_harm,mu,dmu,0.5*(psim+psic))
+        muzm = visc(itp,mu,dmu,0.5*(psim+psic))
         cwm = 0.; pm = 0.
         !$acc loop seq
         do k=1,nz
           psip = 0.5*(psi(i,j,k+1)+psi(i+di,j+dj,k+1))
-          muzp = visc(is_harm,mu,dmu,0.5*(psic+psip))
+          muzp = visc(itp,mu,dmu,0.5*(psic+psip))
           rhop = rho + drho*psic
           a = theta*dzfi(k)*dzci(k-1)*muzm
           c = theta*dzfi(k)*dzci(k  )*muzp
@@ -1108,12 +1110,12 @@ module mod_impdiff
     real(rp), intent(inout), dimension(:,:,:) :: cw
     real(rp), intent(inout), dimension(1-nh:,1-nh:,1-nh:) :: p
     real(rp) :: rho,drho,mu,dmu,a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp
-    logical  :: is_harm
+    integer  :: itp
     real(rp) :: sgn0,sgn1,fac0,fac1
     integer  :: i,j,k,nz
     !
     nz = n(3)
-    call visc_coeffs(mu12,mu,dmu,is_harm)
+    call visc_coeffs(mu12,mu,dmu,itp)
     rho = rho12(2); drho = rho12(1)-rho12(2)
     !
     ! lower boundary node:  p(0 ) = sgn0*p(1   ) + fac0
@@ -1129,13 +1131,13 @@ module mod_impdiff
         ! and `muzm` and `muzp` the viscosities there
         !
         psim = psi(i,j,1)
-        muzm = visc(is_harm,mu,dmu,psim)
+        muzm = visc(itp,mu,dmu,psim)
         cwm = 0.; pm = 0.
         !$acc loop seq
         do k=1,nz
           if(k < nz) then
             psip = psi(i,j,k+1)
-            muzp = visc(is_harm,mu,dmu,psip)
+            muzp = visc(itp,mu,dmu,psip)
             rhop = rho + drho*(wzc(k)*psim+(1.-wzc(k))*psip)
             a = theta*dzci(k)*2.*dzfi(k  )*muzm
             c = theta*dzci(k)*2.*dzfi(k+1)*muzp
@@ -1186,32 +1188,51 @@ module mod_impdiff
     end select
   end subroutine bc_ghost
   !
-  subroutine visc_coeffs(mu12,mu,dmu,is_harm)
+  subroutine visc_coeffs(mu12,mu,dmu,itp)
     !
-    ! coefficients of the interpolation of the viscosity between the two fluids (see `visc`),
-    ! and whether it is harmonic
+    ! coefficients of the interpolation of the viscosity (or conductivity) between the two fluids (see `visc`),
+    ! and its kind: 0 arithmetic, 1 harmonic, 2 (3) harmonic with a zero value in phase 1 (2)
     !
     implicit none
     real(rp), intent(in ), dimension(2) :: mu12
     real(rp), intent(out) :: mu,dmu
-    logical , intent(out) :: is_harm
-    is_harm = is_harmonic_interpolation
-    if(is_harm) then
-      mu = 1._rp/mu12(2); dmu = 1._rp/mu12(1)-1._rp/mu12(2)
-    else
-      mu = mu12(2); dmu = mu12(1)-mu12(2)
+    integer , intent(out) :: itp
+    itp = 0
+    if(is_harmonic_interpolation .and. any(mu12(:) /= 0._rp)) then
+      itp = 1
+      if(mu12(1) == 0._rp) itp = 2
+      if(mu12(2) == 0._rp) itp = 3
     end if
+    select case(itp)
+    case(1)
+      mu = 1._rp/mu12(2); dmu = 1._rp/mu12(1)-1._rp/mu12(2)
+    case(2)
+      mu = mu12(2); dmu = 0._rp
+    case(3)
+      mu = mu12(1); dmu = 0._rp
+    case default
+      mu = mu12(2); dmu = mu12(1)-mu12(2)
+    end select
   end subroutine visc_coeffs
   !
-  pure real(rp) function visc(is_harm,mu,dmu,psi)
+  pure real(rp) function visc(itp,mu,dmu,psi)
     !
-    ! viscosity for a value `psi` of the phase indicator: arithmetic or harmonic interpolation
+    ! viscosity (or conductivity) for a value `psi` of the phase indicator: arithmetic or harmonic interpolation;
+    ! with a zero value in one phase, the harmonic mean is zero wherever that phase is present (beyond `psi_eps`)
     !
     !$acc routine seq
     implicit none
-    logical , intent(in) :: is_harm
+    integer , intent(in) :: itp
     real(rp), intent(in) :: mu,dmu,psi
-    visc = mu+dmu*psi
-    if(is_harm) visc = 1._rp/visc
+    select case(itp)
+    case(1)
+      visc = 1._rp/(mu+dmu*psi)
+    case(2)
+      visc = merge(mu,0._rp,psi <= psi_eps)
+    case(3)
+      visc = merge(mu,0._rp,psi >= 1._rp-psi_eps)
+    case default
+      visc = mu+dmu*psi
+    end select
   end function visc
 end module mod_impdiff

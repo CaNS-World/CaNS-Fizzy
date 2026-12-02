@@ -908,9 +908,12 @@ program cans
           call impdiff_z_scal_solve(n,nh_s,nh_psi,nh_g,cbcscal(:,:,iscal),bcscal(:,:,iscal),dzc,dzci,dzfi,0.5_rp*dt, &
                                     rho12*cp12(:,iscal),ka12(:,iscal),psi,s%val)
         else if(is_impdiff_cc) then
-          call impdiff_cc_scal_updt(n,nh_s,0.5_rp*dt,s%val)
-          call solve_helmholtz(n,nh_s,ng,hi,s%arrplan,s%normfft,-0.5*alpha0(iscal)*dt, &
-                               s%lambdaxy,s%a,s%b,s%c,s%rhsb%x,s%rhsb%y,s%rhsb%z,is_bound,cbcscal(:,:,iscal),['c','c','c'],s%val)
+          if(alpha0(iscal) > 0.) then ! (a scalar that does not diffuse needs no solve, which would divide by zero)
+            call impdiff_cc_scal_updt(n,nh_s,0.5_rp*dt,s%val)
+            call solve_helmholtz(n,nh_s,ng,hi,s%arrplan,s%normfft,-0.5*alpha0(iscal)*dt, &
+                                 s%lambdaxy,s%a,s%b,s%c,s%rhsb%x,s%rhsb%y,s%rhsb%z,is_bound,cbcscal(:,:,iscal),['c','c','c'], &
+                                 s%val)
+          end if
 #if !defined(_CONSTANT_COEFFS_POISSON)
         else
           call impdiff_vc_scal_updt(n,nh_s,nh_psi,0.5_rp*dt,rho12*cp12(:,iscal),psi,s%val)

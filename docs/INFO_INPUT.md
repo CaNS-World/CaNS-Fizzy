@@ -661,7 +661,7 @@ Note: at time steps beyond the explicit limit of the diffusion terms, other erro
 
 Note: `is_impdiff` is set to true automatically with `is_impdiff_1d = T`.
 
-`is_harmonic_interpolation`, if true, interpolates the viscosity and the thermal conductivity between the two fluids **harmonically** instead of arithmetically (care should be taken if one of the conductivities is zero).
+`is_harmonic_interpolation`, if true, interpolates the viscosity and the thermal conductivity between the two fluids **harmonically** instead of arithmetically. The viscosities must then be positive. A conductivity may be zero: if it vanishes in one fluid, the interpolated conductivity vanishes wherever that fluid is present; if it vanishes in both, the scalar does not diffuse.
 
 `is_visc_limiter`, if true, **limits the viscosity next to the interface**: the viscosity interpolated to a cell edge or centre is bounded such that the kinematic viscosity, relative to the lightest momentum control volume around it, does not exceed that of the phase that dominates there. Without it, a sharp interface can pair the viscosity of the heavy fluid with the density of the light one, and explicit diffusion goes unstable at large viscosity and density ratios. It is true by default with the geometric volume-of-fluid method (`ifc_reconstruction = 'plic'`), whose interface is sharp, and false otherwise. With implicit diffusion, the limiter acts on the terms that are integrated explicitly: the implicit operators of `is_impdiff_1d = T` and of the variable-coefficient solver keep the viscosity as interpolated.
 
