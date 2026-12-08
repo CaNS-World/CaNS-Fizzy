@@ -30,7 +30,7 @@ program cans
   use, intrinsic :: ieee_arithmetic, only: is_nan => ieee_is_nan
   use mpi
   use decomp_2d
-  use mod_bound              , only: boundp,bounduvw,updt_rhs_b
+  use mod_bound              , only: HALO_NONE,HALO_UPPER,HALO_BOTH,boundp,bounduvw,updt_rhs_b
   use mod_chkdiv             , only: chkdiv
   use mod_chkdt              , only: chkdt
   use mod_common_mpi         , only: myid,ierr,dinfo_dtdma
@@ -149,6 +149,7 @@ program cans
                                          xc_g,xf_g,yc_g,yf_g, &
                                          grid_vol_ratio_c,grid_vol_ratio_f,wzc
   real(rp), dimension(3) :: dpdl,meanvel,momentum,momentum_o,wall_force_imp
+  integer , dimension(2) :: halos_correc
   !
   ! zero-net-heating forcing of the scalars (the counterpart of the zero-net-acceleration forcing): heat lost through
   ! the boundaries in the previous step, balance of each scalar, and the part of the implicit diffusion
@@ -895,6 +896,7 @@ program cans
   end if
   if(myid == 0) print*, 'dt_cfl = ', dt_cfl, 'dt = ', dt
   kill = .false.
+  halos_correc(:) = merge(HALO_BOTH,[HALO_UPPER,HALO_NONE],nh_v > nh_p)
   force_balance(:,:) = 0._rp
   force_balance(:,5) = bforce(:)
   !
@@ -1091,7 +1093,7 @@ program cans
 #endif
       call boundp(cbcpre,n,nh_p,nh_g,bcpre,nb,is_bound,dl,dzc,pp)
       call correc(n,nh_v,nh_p,nh_psi,nh_g,dli,dzci,wzc,rho12,dtrk/rho0,pp,psi,u,v,w)
-      call bounduvw(cbcvel_halo,n,nh_v,nh_g,bcvel_halo,nb,is_bound,dl,dzc,dzf,u,v,w,.true.,1,0)
+      call bounduvw(cbcvel_halo,n,nh_v,nh_g,bcvel_halo,nb,is_bound,dl,dzc,dzf,u,v,w,.true.,halos_correc(1),halos_correc(2))
       if(any(is_forced(:))) then
         call cmpt_momentum(n,nh_v,nh_psi,nh_g,is_forced,grid_vol_ratio_c,grid_vol_ratio_f,wzc,rho12,psi,u,v,w,momentum)
         where(is_forced(:)) force_balance(:,6) = (momentum(:)-force_balance(:,6))/dt
