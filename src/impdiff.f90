@@ -37,7 +37,7 @@ module mod_impdiff
          impdiff_vc_scal_rhs,impdiff_vc_scal_updt,impdiff_vc_scal_solve, &
 #endif
          impdiff_wall_force,impdiff_updt_forcing,impdiff_wall_heat,impdiff_updt_forcing_s, &
-         visc_coeffs
+         visc_coeffs,visc
   real(rp), allocatable, dimension(:,:,:), save :: cw              ! work array of the line solver
   real(rp), allocatable, dimension(:,:,:), save :: dud,dvd,dwd,dsd ! implicit terms at the old time level
 #if !defined(_CONSTANT_COEFFS_POISSON)
