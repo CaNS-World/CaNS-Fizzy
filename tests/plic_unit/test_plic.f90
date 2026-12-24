@@ -13,7 +13,8 @@ program test_plic
   !   4. MYC, Youngs and centred-columns normals for exact planes (cubic, anisotropic, and stretched cells)
   !   5. normals for spheres and circles under grid refinement
   !   6. height-function curvature and normals for spheres and circles under grid refinement
-  !   7. (GPU builds) device results vs host results
+  !   7. height-function curvature of a sphere next to a second interface
+  !   8. (GPU builds) device results vs host results
   !
   use mod_types
   use mod_plic
@@ -32,6 +33,7 @@ program test_plic
   call test_normals_planes(passed)
   call test_normals_spheres(passed)
   call test_hf_spheres(passed)
+  call test_hf_two_interfaces(passed)
 #if defined(_OPENACC)
   call test_device(passed)
 #endif
@@ -587,7 +589,7 @@ contains
           end do
         end do
       end do
-      call hf_heights(nq,c,dq,1.e-6_rp,hgt,sgn,is_valid)
+      call hf_heights(nq,c,dq,1.e-6_rp,1.e-3_rp,hgt,sgn,is_valid)
       if(is_valid) then
         kappa = hf_curvature(hgt,sgn,h,h,h,h,act(ia),act(ib))
         call hf_normal(hgt,sgn,h,h,h,h,act(ia),act(ib),na,nb,nn3)
@@ -670,6 +672,64 @@ contains
     end do
     end do
   end subroutine test_hf_spheres
+  !
+  subroutine test_hf_two_interfaces(passed)
+    !
+    ! height-function curvature of the cells of a sphere that face a second one, as large or much smaller: the
+    ! columns must end before the second interface, and never include its volume; the first case, with a distant
+    ! second sphere, gives the reference share of cells with valid heights
+    !
+    logical, intent(inout) :: passed
+    integer , parameter :: ng = 44,nq = 4,ncase = 5
+    real(rp), parameter :: h = 1._rp,r1 = 10._rp
+    real(rp), parameter, dimension(ncase) :: r2s  = [10._rp,10._rp,10._rp,1.2_rp,0.8_rp], &
+                                             gaps = [20._rp,4._rp ,2.5_rp,1.5_rp,2._rp ]
+    real(rp), parameter :: vmin   = 0.8_rp  ! minimum share of cells with valid heights, relative to the reference
+    real(rp), parameter :: errmax = 0.15_rp ! maximum relative error of the curvature
+    real(rp), parameter, dimension(3) :: nn = [0.8_rp,0.36_rp,0.48_rp] ! unit vector from the first sphere to the second one
+    real(rp), dimension(0:ng+1,0:ng+1,0:ng+1) :: f
+    real(rp) :: x1(3),x2(3),x(3),nrm(3),kappa,einf,valid,valid_ref
+    integer  :: ic,i,j,k,nc,nv
+    logical  :: is_valid
+    !
+    valid_ref = 0._rp
+    print '(a)', ' height functions of a sphere (R/h = 10) next to a second one'
+    print '(a)', '   R2/h   gap/h   valid fraction   curvature rel. error Linf'
+    do ic=1,ncase
+      x1(:) = 0.5_rp*ng*h + [0.123_rp,0.311_rp,-0.207_rp] - 0.5_rp*r1*nn(:)
+      x2(:) = x1(:) + (r1+gaps(ic)+r2s(ic))*nn(:)
+      do k=0,ng+1
+        do j=0,ng+1
+          do i=0,ng+1
+            f(i,j,k) = min(1._rp,frac_sphere(x1(1),x1(2),x1(3),r1     ,(i-1)*h,(j-1)*h,(k-1)*h,h,h,h,.false.,nrm) + &
+                                 frac_sphere(x2(1),x2(2),x2(3),r2s(ic),(i-1)*h,(j-1)*h,(k-1)*h,h,h,h,.false.,nrm))
+          end do
+        end do
+      end do
+      nc = 0; nv = 0; einf = 0._rp
+      do k=5,ng-4
+        do j=5,ng-4
+          do i=5,ng-4
+            if(f(i,j,k) < 1.e-6_rp .or. f(i,j,k) > 1._rp-1.e-6_rp) cycle
+            x(:) = ([i,j,k]-0.5_rp)*h - x1(:)
+            if(abs(sqrt(sum(x(:)**2))-r1) > 1.2_rp*h .or. sum(x(:)*nn(:)) < cos(pi/6._rp)*sqrt(sum(x(:)**2))) cycle
+            nc = nc+1
+            call hf_cell(nq,f,i,j,k,h,[.true.,.true.,.true.],kappa,nrm,is_valid)
+            if(.not.is_valid) cycle
+            nv = nv+1
+            einf = max(einf,abs(0.5_rp*kappa*r1-1._rp))
+          end do
+        end do
+      end do
+      valid = 1._rp*nv/nc
+      if(ic == 1) valid_ref = valid
+      print '(2f8.1,f17.3,es28.2)', r2s(ic),gaps(ic),valid,einf
+      if(valid < vmin*valid_ref .or. einf > errmax) then
+        print*, '  FAILED: height functions next to a second interface'
+        passed = .false.
+      end if
+    end do
+  end subroutine test_hf_two_interfaces
 #if defined(_OPENACC)
   subroutine test_device(passed)
     !

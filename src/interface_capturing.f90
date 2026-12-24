@@ -39,7 +39,7 @@ module mod_interface_capturing
   use mod_acdi      , only: acdi_set_epsilon,acdi_set_gamma,acdi_cmpt_phi
   use mod_scal      , only: scalar
   use mod_vof_split , only: vof_split_init,vof_split_advance,vof_split_velocity,vof_split_curvature,vof_split_contact_angle, &
-                            vof_split_diagnostics,vof_split_curvature_reset,vof_marker,markers_sum
+                            vof_split_diagnostics,vof_split_curvature_reset,vof_marker,markers_sum,nfill_kappa
   use mod_thinc     , only: thinc_cmpt_phi
   implicit none
   private
@@ -530,6 +530,7 @@ module mod_interface_capturing
                                                                                                      ! see `is_normals` in `main`)
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: phi ! (present with `is_sdf_normals`)
     character(len=1), dimension(0:1,3) :: cbc_tmp
+    integer :: ifill
     !
     if(is_ifc_plic) then
       !
@@ -547,8 +548,10 @@ module mod_interface_capturing
         call boundp(cbcnor(:,:,3),n,nh_ifc,nh_g,bcnor(:,:,3),nb,is_bound,dl,dzc,normz)
       end if
       call boundp(cbc_tmp,n,nh_ifc,nh_g,bccur,nb,is_bound,dl,dzc,kappa)
-      call vof_split_curvature(2,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
-      call boundp(cbc_tmp,n,nh_ifc,nh_g,bccur,nb,is_bound,dl,dzc,kappa)
+      do ifill=1,nfill_kappa
+        call vof_split_curvature(2,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa)
+        call boundp(cbc_tmp,n,nh_ifc,nh_g,bccur,nb,is_bound,dl,dzc,kappa)
+      end do
       call vof_split_curvature(3,n,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,normx,normy,normz)
       if(present(normx)) then
         call boundp(cbcnor(:,:,1),n,nh_ifc,nh_g,bcnor(:,:,1),nb,is_bound,dl,dzc,normx)

@@ -258,13 +258,16 @@ module mod_plic
     end if
   end subroutine normal_cc
   !
-  pure subroutine hf_heights(nq,c,dq,eps,hgt,sgn,is_valid)
+  pure subroutine hf_heights(nq,c,dq,eps,eps_mon,hgt,sgn,is_valid)
     !
-    ! height functions from the volume fractions c(-1:1,-1:1,-nq:nq) in a 3x3 set of (2*nq+1)-cell columns along
-    ! a direction, centred on the cell of interest; the last index runs along the columns, and dq(-nq:nq)
-    ! are the cell sizes along them; the columns are valid if their end cells are pure, with phase 1 at
-    ! the same end of all columns (sgn = +1 if phase 1 is at the lower end, -1 otherwise); the heights
-    ! hgt(-1:1,-1:1) are the interface positions along the columns, relative to the centre of the central cell
+    ! height functions from the volume fractions c(-1:1,-1:1,-nq:nq) in a 3x3 set of columns along a direction,
+    ! centred on the cell of interest; the last index runs along the columns, and dq(-nq:nq) are the cell
+    ! sizes along them; the heights hgt(-1:1,-1:1) are the interface positions along the columns, relative to the
+    ! centre of the central cell, and sgn is +1 if phase 1 is at the lower end of the columns, and -1 otherwise
+    !
+    ! each column ends, on either side, at the nearest pure cell (within eps) of the phase of that side, at most nq
+    ! cells away, and is valid if the volume fraction is monotonic (within eps_mon) in between; hence, a second
+    ! interface nearby neither prevents the use of height functions, nor adds its volume to the heights
     !
     ! references: Cummins et al., Comput. Struct. 83 (2005) 425--434; Popinet, J. Comput. Phys. 228 (2009) 5838--5866
     !
@@ -272,39 +275,38 @@ module mod_plic
     integer , intent(in ) :: nq
     real(rp), intent(in ), dimension(-1:1,-1:1,-nq:nq) :: c
     real(rp), intent(in ), dimension(-nq:nq) :: dq
-    real(rp), intent(in ) :: eps
+    real(rp), intent(in ) :: eps,eps_mon
     real(rp), intent(out), dimension(-1:1,-1:1) :: hgt
     real(rp), intent(out) :: sgn
     logical , intent(out) :: is_valid
-    real(rp) :: lo,hi,vol
-    integer :: a,b,q
+    real(rp) :: fq,fo,dqq
+    logical  :: is_end
+    integer  :: a,b,q,iside
     !$acc routine seq
-    lo = 0.5_rp*dq(0) ! distance from the lower end of the columns to the central cell centre
-    hi = 0.5_rp*dq(0) ! distance from the central cell centre to the upper end
-    do q=1,nq
-      lo = lo + dq(-q)
-      hi = hi + dq( q)
-    end do
-    sgn = 0._rp
-    if(     c(0,0,-nq) >= 1._rp-eps .and. c(0,0,nq) <= eps) then
-      sgn =  1._rp
-    else if(c(0,0,-nq) <= eps .and. c(0,0,nq) >= 1._rp-eps) then
-      sgn = -1._rp
-    end if
-    is_valid = sgn /= 0._rp
+    sgn = merge(1._rp,-1._rp,c(0,0,-1) > c(0,0,1))
+    is_valid = .true.
     hgt(:,:) = 0._rp
     do b=-1,1
       do a=-1,1
-        if(sgn > 0._rp) then
-          is_valid = is_valid .and. c(a,b,-nq) >= 1._rp-eps .and. c(a,b,nq) <= eps
-        else
-          is_valid = is_valid .and. c(a,b,-nq) <= eps .and. c(a,b,nq) >= 1._rp-eps
-        end if
-        vol = 0._rp
-        do q=-nq,nq
-          vol = vol + c(a,b,q)*dq(q)
+        do iside=-1,1,2
+          !
+          ! from the central cell (half of it for each side) to the nearest full or empty cell
+          !
+          fo = 0._rp
+          is_end = .false.
+          do q=0,nq
+            fq  = c(a,b,iside*q)
+            dqq = dq(iside*q)
+            if(q == 0) dqq = 0.5_rp*dqq
+            if(sgn*iside > 0._rp) fq = 1._rp-fq
+            hgt(a,b) = hgt(a,b) + iside*(1._rp-fq)*dqq
+            is_valid = is_valid .and. fq >= fo-eps_mon
+            is_end   = q > 0 .and. fq >= 1._rp-eps
+            if(is_end .or. .not.is_valid) exit
+            fo = fq
+          end do
+          is_valid = is_valid .and. is_end
         end do
-        hgt(a,b) = merge(vol-lo,hi-vol,sgn > 0._rp)
       end do
     end do
   end subroutine hf_heights
