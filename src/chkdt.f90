@@ -9,7 +9,7 @@ module mod_chkdt
   use mod_common_mpi, only:ierr
   use mod_impdiff   , only:visc_coeffs,visc
   use mod_mom       , only:mu_lim_cell,mu_lim_edge
-  use mod_param     , only:nscal,is_impdiff,is_impdiff_1d,is_ifc_acdi,is_visc_limiter,ng,visc0,alpha0
+  use mod_param     , only:nscal,is_impdiff,is_impdiff_1d,is_ifc_acdi,is_ifc_split,is_visc_limiter,ng,visc0,alpha0
   use mod_types
   implicit none
   private
@@ -88,12 +88,16 @@ module mod_chkdt
     dtmax = huge(1._rp)
     if(is_ifc_acdi) then
       !
-      ! regularization term of the phase field, without the factor of the diffusion terms above: its
-      ! sharpening flux offsets the diffusion along the interface normal
+      ! advection and regularization of the phase field; the latter is limited as the diffusion terms above
       !
-      dtipsi = gam*seps/dlmin**2
-    else
+      dtipsi = dti + 4.*gam*seps*(dxi**2+dyi**2+dzmin**(-2))
+    else if(is_ifc_split) then
       dtipsi = dti
+    else
+      !
+      ! AB2 is unstable for the transport of a sharp profile above a CFL number of about 1/4
+      !
+      dtipsi = 4.*dti
     end if
     if(is_solve_ns) then
       dtiv = maxval(mu12(:)/rho12(:))*dl2i
