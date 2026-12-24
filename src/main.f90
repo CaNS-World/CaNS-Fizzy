@@ -1038,8 +1038,8 @@ program cans
       call fillps(n,nh_v,nh_p,nh_g,dli,dzfi,dtrki*rho0,u,v,w,pp)
 #if defined(_CONSTANT_COEFFS_POISSON)
       call updt_rhs_b(['c','c','c'],cbcpre,n,nh_p,is_bound,rhsbp%x,rhsbp%y,rhsbp%z,pp)
-      call solver(n,nh_p,ng,arrplanp,normfftp,lambdaxyp,ap,bp,cp,cbcpre,['c','c','c'],pp,is_dtdma_update_p,ap_d,cp_d, &
-                  .not.is_impdiff)
+      call solver(n,nh_p,ng,arrplanp,normfftp,lambdaxyp,ap,bp,cp,cbcpre,['c','c','c'],all(cbcpre(:,:) /= 'D'),pp, &
+                  is_dtdma_update_p,ap_d,cp_d,.not.is_impdiff)
 #else
       call solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbcpre,bcpre,dli,dzci,dzf,wzc,is_bound,rho12,psi,pp,po)
 #endif
