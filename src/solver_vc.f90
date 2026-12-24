@@ -47,9 +47,12 @@ module mod_solver_vc
                                 ! with symmetric storage)
     integer     :: nlevels      ! number of multigrid levels down to a single grid cell
     logical     :: is_singular
+    logical     :: is_init  = .false. ! grid, stencil, matrix and vectors created
+    logical     :: is_setup = .false. ! matrix filled and solver set up, kept from a previous solve
+    real(rp)    :: theta    = 0._rp   ! factor of the matrix of `solver_vc_helmholtz` that it was filled with
   end type hypre_solver
-  type(hypre_solver), save :: asolver_p,asolver_d
-  logical           , save :: is_init_p = .false.,is_init_d = .false.
+  type(hypre_solver), save :: asolver_p
+  type(hypre_solver), save, allocatable, target :: asolver_d(:) ! one for all systems, or one each if they are kept
   !
   ! values of the matrix and of the vectors passed to and from HYPRE, in the memory of HYPRE
   ! (the device memory in GPU builds); shared by both problems, which have the same grid
@@ -75,7 +78,7 @@ module mod_solver_vc
   end interface
 #endif
   contains
-  subroutine solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbc,bc,dli,dzci,dzf,wzc,is_bound,alpha12,psi,p,po)
+  subroutine solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbc,bc,dli,dzci,dzf,wzc,is_bound,alpha12,psi,is_reuse,p,po)
     !
     ! solves the variable-coefficient Poisson equation for the pressure,
     !   div(1/rho grad p) = rhs, rho = alpha12(2) + (alpha12(1)-alpha12(2))*psi,
@@ -83,7 +86,9 @@ module mod_solver_vc
     ! `p` holds the right-hand side on input and the solution on output, and `po` the initial guess
     !
     ! the grid, the matrix and the vectors are created once; the coefficients change with `psi`, so
-    ! that the matrix is filled and the solver is set up at every call
+    ! that the matrix is filled and the solver is set up at every call, unless they are kept
+    !
+    ! is_reuse -> keep the matrix and the solver for the next calls, which have the same coefficients
     !
     implicit none
     integer             , intent(in   ), dimension(3)                          :: ng,lo,hi
@@ -95,26 +100,27 @@ module mod_solver_vc
     logical             , intent(in   ), dimension(0:1,3)                      :: is_bound
     real(rp)            , intent(in   ), dimension(2)                          :: alpha12
     real(rp)            , intent(in   ), dimension(lo(1)-nh_psi:,lo(2)-nh_psi:,lo(3)-nh_psi:) :: psi
+    logical             , intent(in   )                                        :: is_reuse
     real(rp)            , intent(inout), dimension(lo(1)-nh_p:,lo(2)-nh_p:,lo(3)-nh_p:) :: p,po
     integer, parameter :: iq = HYPREProblemPressure
     !
-    if(.not.is_init_p) then
-      call init_matrix(ng,lo,hi,cbc,hypre_is_symmetric(iq),asolver_p)
-      is_init_p = .true.
-    end if
+    if(.not.asolver_p%is_init) call init_matrix(ng,lo,hi,cbc,hypre_is_symmetric(iq),asolver_p)
     call fill_matrix(ng,lo,hi,nh_p,nh_psi,nh_g,cbc,bc,dli,dzci,dzf,wzc,is_bound,alpha12,psi,p,asolver_p)
-    call create_solver(iq,asolver_p)
-    call setup_solver(asolver_p)
+    if(.not.asolver_p%is_setup) then
+      call create_solver(iq,asolver_p)
+      call setup_solver(asolver_p)
+    end if
     call solve_helmholtz(iq,asolver_p,ng,lo,hi,nh_p,nh_g,dzf,p,po)
+    asolver_p%is_setup = is_reuse
     !
     ! the solver is kept for the next step, unless HYPRE solves other systems (implicit diffusion): its work
     ! vectors would then stay in the memory pool of HYPRE in between, which keeps the pool from reusing its
     ! free blocks, and its footprint grows
     !
-    call finalize_solver(asolver_p,is_impdiff .and. .not.is_impdiff_1d)
+    if(.not.asolver_p%is_setup) call finalize_solver(asolver_p,is_impdiff .and. .not.is_impdiff_1d)
   end subroutine solver_vc
   !
-  subroutine solver_vc_helmholtz(ng,lo,hi,cbc,coeffs,p)
+  subroutine solver_vc_helmholtz(ng,lo,hi,cbc,isys,theta,is_reuse,coeffs,p)
     !
     ! solves a system whose matrix is given, e.g., that of the implicit diffusion (see `mod_impdiff`),
     ! with the solver of the second entry of the `hypre_*` inputs, and a zero initial guess;
@@ -122,28 +128,51 @@ module mod_solver_vc
     ! coefficients of the lower and upper neighbours along direction `idir`, with the boundary conditions
     ! included; `p` holds the right-hand side on input and the solution on output
     !
+    ! isys     -> number of the system, among those that are solved in turn (1, 2, ...)
+    ! theta    -> factor of the coefficients that may change between calls
+    ! is_reuse -> keep the matrix and the solver of each system for the next calls, until `theta` changes
+    !
     implicit none
     integer         , intent(in   ), dimension(3)     :: ng,lo,hi
     character(len=1), intent(in   ), dimension(0:1,3) :: cbc
+    integer         , intent(in   )                   :: isys
+    real(rp)        , intent(in   )                   :: theta
+    logical         , intent(in   )                   :: is_reuse
     real(rp)        , intent(in   ), dimension(0:,lo(1):,lo(2):,lo(3):), contiguous :: coeffs
     real(rp)        , intent(inout), dimension(lo(1):,lo(2):,lo(3):)                :: p
     real(rp), dimension(lo(3):hi(3)) :: dzf
     integer, parameter :: iq = HYPREProblemDiffusion
+    type(hypre_solver), pointer :: asolver
+    type(hypre_solver), allocatable, dimension(:) :: aux
     real(rp) :: cc
     integer  :: mxm,mxp,mym,myp,mzm,mzp ! positions of the coefficients among the values of a grid cell
-    integer  :: i,j,k,q,qq,ndim,nstencil,nvalues,nx,ny
+    integer  :: i,j,k,q,qq,ndim,nstencil,nvalues,nx,ny,is
     !
-    if(.not.is_init_d) then
-      call init_matrix(ng,lo,hi,cbc,hypre_is_symmetric(iq),asolver_d)
-      asolver_d%is_singular = .false.
-      is_init_d = .true.
+    if(.not.allocated(asolver_d)) then
+      allocate(asolver_d(0))
       allocate(po_d(lo(1):hi(1),lo(2):hi(2),lo(3):hi(3)))
       !$acc enter data create(po_d)
     end if
-    ndim = asolver_d%ndim; nstencil = asolver_d%nstencil; nvalues = asolver_d%nvalues
-    mxm = asolver_d%ival(0,1); mxp = asolver_d%ival(1,1)
-    mym = asolver_d%ival(0,2); myp = asolver_d%ival(1,2)
-    mzm = asolver_d%ival(0,3); mzp = asolver_d%ival(1,3)
+    is = merge(isys,1,is_reuse)
+    if(is > size(asolver_d)) then
+      allocate(aux(is))
+      aux(1:size(asolver_d)) = asolver_d(:)
+      call move_alloc(aux,asolver_d)
+    end if
+    asolver => asolver_d(is)
+    if(.not.asolver%is_init) then
+      call init_matrix(ng,lo,hi,cbc,hypre_is_symmetric(iq),asolver)
+      asolver%is_singular = .false.
+    end if
+    if(asolver%is_setup .and. asolver%theta /= theta) then
+      call finalize_solver(asolver,.true.)
+      asolver%is_setup = .false.
+    end if
+    asolver%theta = theta
+    ndim = asolver%ndim; nstencil = asolver%nstencil; nvalues = asolver%nvalues
+    mxm = asolver%ival(0,1); mxp = asolver%ival(1,1)
+    mym = asolver%ival(0,2); myp = asolver%ival(1,2)
+    mzm = asolver%ival(0,3); mzp = asolver%ival(1,3)
     nx = hi(1)-lo(1)+1; ny = hi(2)-lo(2)+1
     if(ndim == 3) then
       !
@@ -159,9 +188,11 @@ module mod_solver_vc
         end do
       end do
       !$acc wait(1)
-      !$acc host_data use_device(coeffs)
-      call HYPRE_StructMatrixSetBoxValues(asolver_d%mat,lo,hi,nstencil,[(q,q=0,nstencil-1)],coeffs,ierr)
-      !$acc end host_data
+      if(.not.asolver%is_setup) then
+        !$acc host_data use_device(coeffs)
+        call HYPRE_StructMatrixSetBoxValues(asolver%mat,lo,hi,nstencil,[(q,q=0,nstencil-1)],coeffs,ierr)
+        !$acc end host_data
+      end if
     else
       call alloc_matvalues(product(hi(:)-lo(:)+1)*nvalues)
       !$acc parallel loop collapse(3) default(present) private(q,qq,cc) async(1)
@@ -190,17 +221,22 @@ module mod_solver_vc
         end do
       end do
       !$acc wait(1)
-      !$acc host_data use_device(matvalues)
-      call HYPRE_StructMatrixSetBoxValues(asolver_d%mat,lo(asolver_d%idirs(1:ndim)),hi(asolver_d%idirs(1:ndim)),nvalues, &
-                                          asolver_d%ientries(1:nvalues),matvalues,ierr)
-      !$acc end host_data
+      if(.not.asolver%is_setup) then
+        !$acc host_data use_device(matvalues)
+        call HYPRE_StructMatrixSetBoxValues(asolver%mat,lo(asolver%idirs(1:ndim)),hi(asolver%idirs(1:ndim)),nvalues, &
+                                            asolver%ientries(1:nvalues),matvalues,ierr)
+        !$acc end host_data
+      end if
     end if
-    call HYPRE_StructMatrixAssemble(asolver_d%mat,ierr)
+    if(.not.asolver%is_setup) then
+      call HYPRE_StructMatrixAssemble(asolver%mat,ierr)
+      call create_solver(iq,asolver)
+      call setup_solver(asolver)
+    end if
     dzf(:) = 1._rp
-    call create_solver(iq,asolver_d)
-    call setup_solver(asolver_d)
-    call solve_helmholtz(iq,asolver_d,ng,lo,hi,0,0,dzf,p,po_d)
-    call finalize_solver(asolver_d,.true.)
+    call solve_helmholtz(iq,asolver,ng,lo,hi,0,0,dzf,p,po_d)
+    asolver%is_setup = is_reuse
+    if(.not.asolver%is_setup) call finalize_solver(asolver,.true.)
   end subroutine solver_vc_helmholtz
   !
   subroutine solver_vc_init
@@ -240,14 +276,19 @@ module mod_solver_vc
     ! destroys the HYPRE objects, and finalizes HYPRE
     !
     implicit none
-    if(is_init_p) then
+    integer :: is
+    if(asolver_p%is_init) then
       call finalize_solver(asolver_p,.true.)
       call finalize_matrix(asolver_p)
-      is_init_p = .false.
+      asolver_p%is_init = .false.
     end if
-    if(is_init_d) then
-      call finalize_matrix(asolver_d)
-      is_init_d = .false.
+    if(allocated(asolver_d)) then
+      do is=1,size(asolver_d)
+        if(.not.asolver_d(is)%is_init) cycle
+        if(asolver_d(is)%is_setup) call finalize_solver(asolver_d(is),.true.)
+        call finalize_matrix(asolver_d(is))
+      end do
+      deallocate(asolver_d)
       !$acc exit data delete(po_d)
       deallocate(po_d)
     end if
@@ -340,6 +381,7 @@ module mod_solver_vc
     call HYPRE_StructVectorInitialize(sol,ierr)
     call HYPRE_StructVectorCreate(comm_hypre,grid,rhs,ierr)
     call HYPRE_StructVectorInitialize(rhs,ierr)
+    asolver%is_init    = .true.
     asolver%grid       = grid
     asolver%stencil    = stencil
     asolver%mat        = mat
@@ -538,11 +580,13 @@ module mod_solver_vc
       end do
     end do
     !$acc wait(1)
-    !$acc host_data use_device(matvalues)
-    call HYPRE_StructMatrixSetBoxValues(asolver%mat,lo(asolver%idirs(1:ndim)),hi(asolver%idirs(1:ndim)),nvalues, &
-                                        asolver%ientries(1:nvalues),matvalues,ierr)
-    !$acc end host_data
-    call HYPRE_StructMatrixAssemble(asolver%mat,ierr)
+    if(.not.asolver%is_setup) then
+      !$acc host_data use_device(matvalues)
+      call HYPRE_StructMatrixSetBoxValues(asolver%mat,lo(asolver%idirs(1:ndim)),hi(asolver%idirs(1:ndim)),nvalues, &
+                                          asolver%ientries(1:nvalues),matvalues,ierr)
+      !$acc end host_data
+      call HYPRE_StructMatrixAssemble(asolver%mat,ierr)
+    end if
   end subroutine fill_matrix
   !
   pure subroutine bc_diag_rhs(is_at,sgn,factor,cf,cc,rhsb)

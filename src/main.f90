@@ -927,8 +927,8 @@ program cans
         else
           call impdiff_vc_scal_updt(n,nh_s,nh_psi,0.5_rp*dt,rho12*cp12(:,iscal),psi,s%val)
           call boundp(cbcscal(:,:,iscal),n,nh_s,nh_g,bcscal(:,:,iscal),nb,is_bound,dl,dzc,s%val)
-          call impdiff_vc_scal_solve(ng,lo,hi,n,nh_s,nh_psi,nh_g,cbcscal(:,:,iscal),cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi, &
-                                     0.5_rp*dt,rho12*cp12(:,iscal),ka12(:,iscal),psi,s%val)
+          call impdiff_vc_scal_solve(iscal,ng,lo,hi,n,nh_s,nh_psi,nh_g,cbcscal(:,:,iscal),cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi, &
+                                     0.5_rp*dt,rho12*cp12(:,iscal),ka12(:,iscal),psi,.not.is_track_interface,s%val)
 #endif
         end if
         if(is_sforced(iscal)) then
@@ -1020,7 +1020,7 @@ program cans
           call impdiff_vc_mom_updt(n,nh_v,nh_psi,nh_g,wzc,0.5_rp*dtrk,rho12,psi,u,v,w)
           call bounduvw(cbcvel_halo,n,nh_v,nh_g,bcvel_halo,nb,is_bound,dl,dzc,dzf,u,v,w)
           call impdiff_vc_mom_solve(ng,lo,hi,n,nh_v,nh_psi,nh_g,cbcvel,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,wzc,0.5_rp*dtrk, &
-                                    rho12,mu12,psi,u,v,w)
+                                    rho12,mu12,psi,.not.is_track_interface,u,v,w)
 #endif
         end if
         if(any(is_forced(:))) then
@@ -1041,7 +1041,8 @@ program cans
       call solver(n,nh_p,ng,arrplanp,normfftp,lambdaxyp,ap,bp,cp,cbcpre,['c','c','c'],all(cbcpre(:,:) /= 'D'),pp, &
                   is_dtdma_update_p,ap_d,cp_d,.not.is_impdiff)
 #else
-      call solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbcpre,bcpre,dli,dzci,dzf,wzc,is_bound,rho12,psi,pp,po)
+      call solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbcpre,bcpre,dli,dzci,dzf,wzc,is_bound,rho12,psi, &
+                     .not.is_track_interface,pp,po)
 #endif
       call boundp(cbcpre,n,nh_p,nh_g,bcpre,nb,is_bound,dl,dzc,pp)
       call correc(n,nh_v,nh_p,nh_psi,nh_g,dli,dzci,wzc,rho12,dtrk/rho0,pp,psi,u,v,w)
