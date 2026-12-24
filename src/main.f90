@@ -830,8 +830,8 @@ program cans
     include 'out3d.h90'
   end if
   !
-  call chkdt(n,nh_v,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,dt_cfl,gam,seps, &
-             ka12,cp12)
+  call chkdt(n,nh_v,nh_psi,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,psi, &
+             dt_cfl,gam,seps,ka12,cp12)
   dt = min(cfl*dt_cfl,dtmax)
   if(dt_f > 0.) then
     if(dt_f > dt_cfl) then
@@ -1082,8 +1082,8 @@ program cans
     call ifc_update_params(n,nh_v,u,v,w,gam)
     if(icheck > 0.and.mod(istep,max(icheck,1)) == 0) then
       if(myid == 0) print*, 'Checking stability and divergence...'
-      call chkdt(n,nh_v,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,dt_cfl,gam,seps, &
-                 ka12,cp12)
+      call chkdt(n,nh_v,nh_psi,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,psi, &
+                 dt_cfl,gam,seps,ka12,cp12)
       dt = min(cfl*dt_cfl,dtmax)
       if(dt_f > 0.) dt = dt_f
       if(myid == 0) print*, 'dt_cfl = ', dt_cfl, 'dt = ', dt

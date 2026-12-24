@@ -12,7 +12,7 @@ module mod_mom
   implicit none
   private
   public mom_xyz_ad,mom_xyz_a_cons,mom_xyz_oth,mom_xyz_marangoni,cmpt_wallshear,cmpt_bodyforce,cmpt_momentum, &
-         cmpt_capillary_force,marker_fields
+         cmpt_capillary_force,marker_fields,mu_lim_edge,mu_lim_cell
   !
   type :: marker_fields
     real(rp), pointer, contiguous, dimension(:,:,:) :: psi => null(),kappa => null() ! phase indicator and curvature of a
