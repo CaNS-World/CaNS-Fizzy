@@ -1407,11 +1407,12 @@ module mod_vof_split
     !   2. interfacial cells without valid heights: average of the curvatures of the neighbouring interfacial
     !      cells that have one; called `nfill_kappa` times, to also reach cells further from valid heights
     !   3. interfacial cells still without curvature: zero; full or empty cells next to interfacial cells: average
-    !      of the curvatures of the latter (used by the face interpolation of the surface tension force); zero
-    !      elsewhere
+    !      of the curvatures of the latter (used by the face interpolation of the surface tension force), except
+    !      between two interfaces, where the average would mix their curvatures: zero, i.e. no curvature, and the
+    !      face takes that of the interfacial cell (see `kappa_face` of `mod_mom`); zero elsewhere
     ! with `normx`, `normy`, `normz`, also the unit normals pointing into phase 1 (for the Marangoni force): from
     ! height functions (MYC where they are not valid) in stage 1, and the mean of those of the interfacial
-    ! neighbours in stage 3
+    ! neighbours in stage 3 (zero between two interfaces)
     !
     implicit none
     integer , intent(in   ) :: istage
@@ -1424,7 +1425,7 @@ module mod_vof_split
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz
     real(rp) :: fc,ksum,kcnt,sx,sy,sz,s
     integer  :: i,j,k,ii,jj,kk,q,il,lin,n1,n2
-    logical  :: is_nrm
+    logical  :: is_nrm,is_ifc_m,is_ifc_p,is_gap
     !
     is_nrm = present(normx)
     select case(istage)
@@ -1521,7 +1522,11 @@ module mod_vof_split
       ! (in place: only the curvature of interfacial cells is read, and only that of the other cells, zero
       ! since the first stage, is written; the halo cells may still have an undefined one)
       !
-      !$acc parallel loop collapse(3) default(present) private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s) async(1)
+      ! a cell is between two interfaces if, on both sides along a direction, its neighbour is interfacial and the
+      ! cell behind this one is mostly of the other phase
+      !
+      !$acc parallel loop collapse(3) default(present) &
+      !$acc private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s,is_ifc_m,is_ifc_p,is_gap) async(1)
       do k=1,n(3)
         do j=1,n(2)
           do i=1,n(1)
@@ -1532,12 +1537,16 @@ module mod_vof_split
               sx = 0._rp
               sy = 0._rp
               sz = 0._rp
+              is_ifc_m = .false.
+              is_gap   = .false.
               do q=1,6
                 ii = merge(merge(-1,1,q == 1),0,q <= 2)
                 jj = merge(merge(-1,1,q == 3),0,q == 3 .or. q == 4)
                 kk = merge(merge(-1,1,q == 5),0,q >= 5)
                 fc = psi(i+ii,j+jj,k+kk)
+                is_ifc_p = .false.
                 if(fc > psi_eps .and. fc < 1._rp-psi_eps) then
+                  is_ifc_p = abs(psi(i+2*ii,j+2*jj,k+2*kk)-psi(i,j,k)) > 0.5_rp
                   if(kappa(i+ii,j+jj,k+kk) /= kappa_undef) ksum = ksum + kappa(i+ii,j+jj,k+kk)
                   kcnt = kcnt + 1._rp
                   if(is_nrm) then
@@ -1546,9 +1555,11 @@ module mod_vof_split
                     sz = sz + normz(i+ii,j+jj,k+kk)
                   end if
                 end if
+                is_gap   = is_gap .or. (mod(q,2) == 0 .and. is_ifc_m .and. is_ifc_p) ! (q odd, even: the two sides)
+                is_ifc_m = is_ifc_p
               end do
-              if(kcnt > 0._rp) kappa(i,j,k) = ksum/kcnt
-              if(is_nrm) then
+              if(kcnt > 0._rp .and. .not.is_gap) kappa(i,j,k) = ksum/kcnt
+              if(is_nrm .and. .not.is_gap) then
                 s = sqrt(sx**2+sy**2+sz**2)
                 if(s > 0._rp) then
                   normx(i,j,k) = sx/s
