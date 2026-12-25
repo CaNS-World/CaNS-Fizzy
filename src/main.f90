@@ -199,7 +199,7 @@ program cans
   character(len=4  ) :: chkptnum
   character(len=100) :: filename
   character(len=256) :: fname_save
-  logical :: is_save_tmp
+  logical :: is_save_tmp,is_saved,is_written
   integer :: istat
   type :: arr_ptr
     real(rp), pointer, contiguous , dimension(:,:,:) :: arr
@@ -876,8 +876,8 @@ program cans
     include 'out3d.h90'
   end if
   !
-  call chkdt(n,nh_v,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,dt_cfl,gam,seps, &
-             ka12,cp12)
+  call chkdt(n,nh_v,nh_psi,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,psi, &
+             dt_cfl,gam,seps,ka12,cp12)
   dt = min(cfl*dt_cfl,dtmax)
   if(dt_f > 0.) then
     if(dt_f > dt_cfl) then
@@ -974,8 +974,8 @@ program cans
         else
           call impdiff_vc_scal_updt(n,nh_s,nh_psi,0.5_rp*dt,rho12*cp12(:,iscal),psi,s%val)
           call boundp(cbcscal(:,:,iscal),n,nh_s,nh_g,bcscal(:,:,iscal),nb,is_bound,dl,dzc,s%val)
-          call impdiff_vc_scal_solve(ng,lo,hi,n,nh_s,nh_psi,nh_g,cbcscal(:,:,iscal),cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi, &
-                                     0.5_rp*dt,rho12*cp12(:,iscal),ka12(:,iscal),psi,s%val)
+          call impdiff_vc_scal_solve(iscal,ng,lo,hi,n,nh_s,nh_psi,nh_g,cbcscal(:,:,iscal),cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi, &
+                                     0.5_rp*dt,rho12*cp12(:,iscal),ka12(:,iscal),psi,.not.is_track_interface,s%val)
 #endif
         end if
         if(is_sforced(iscal)) then
@@ -1068,7 +1068,7 @@ program cans
           call impdiff_vc_mom_updt(n,nh_v,nh_psi,nh_g,wzc,0.5_rp*dtrk,rho12,psi,u,v,w)
           call bounduvw(cbcvel_halo,n,nh_v,nh_g,bcvel_halo,nb,is_bound,dl,dzc,dzf,u,v,w)
           call impdiff_vc_mom_solve(ng,lo,hi,n,nh_v,nh_psi,nh_g,cbcvel,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,wzc,0.5_rp*dtrk, &
-                                    rho12,mu12,psi,u,v,w)
+                                    rho12,mu12,psi,.not.is_track_interface,u,v,w)
 #endif
         end if
         if(any(is_forced(:))) then
@@ -1086,10 +1086,11 @@ program cans
       call fillps(n,nh_v,nh_p,nh_g,dli,dzfi,dtrki*rho0,u,v,w,pp)
 #if defined(_CONSTANT_COEFFS_POISSON)
       call updt_rhs_b(['c','c','c'],cbcpre,n,nh_p,is_bound,rhsbp%x,rhsbp%y,rhsbp%z,pp)
-      call solver(n,nh_p,ng,arrplanp,normfftp,lambdaxyp,ap,bp,cp,cbcpre,['c','c','c'],pp,is_dtdma_update_p,ap_d,cp_d, &
-                  .not.is_impdiff)
+      call solver(n,nh_p,ng,arrplanp,normfftp,lambdaxyp,ap,bp,cp,cbcpre,['c','c','c'],all(cbcpre(:,:) /= 'D'),pp, &
+                  is_dtdma_update_p,ap_d,cp_d,.not.is_impdiff)
 #else
-      call solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbcpre,bcpre,dli,dzci,dzf,wzc,is_bound,rho12,psi,pp,po)
+      call solver_vc(ng,lo,hi,nh_p,nh_psi,nh_g,cbcpre,bcpre,dli,dzci,dzf,wzc,is_bound,rho12,psi, &
+                     .not.is_track_interface,pp,po)
 #endif
       call boundp(cbcpre,n,nh_p,nh_g,bcpre,nb,is_bound,dl,dzc,pp)
       call correc(n,nh_v,nh_p,nh_psi,nh_g,dli,dzci,wzc,rho12,dtrk/rho0,pp,psi,u,v,w)
@@ -1131,8 +1132,8 @@ program cans
     call ifc_update_params(n,nh_v,u,v,w,gam)
     if(icheck > 0.and.mod(istep,max(icheck,1)) == 0) then
       if(myid == 0) print*, 'Checking stability and divergence...'
-      call chkdt(n,nh_v,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,dt_cfl,gam,seps, &
-                 ka12,cp12)
+      call chkdt(n,nh_v,nh_psi,nh_g,dl,dzci,dzfi,is_solve_ns,is_track_interface,mu12,rho12,sigma,gacc,u,v,w,psi, &
+                 dt_cfl,gam,seps,ka12,cp12)
       dt = min(cfl*dt_cfl,dtmax)
       if(dt_f > 0.) dt = dt_f
       if(myid == 0) print*, 'dt_cfl = ', dt_cfl, 'dt = ', dt
@@ -1295,6 +1296,7 @@ program cans
         end if
       end if
       is_save_tmp = trim(io_ext) /= '.bp'
+      is_saved = .true.
       do is=1,nio_s
         fname_save = trim(datadir)//trim(filename)//'_'//trim(c_io_vars(is))//trim(io_ext)
         if(is_save_tmp) fname_save = trim(datadir)//'fld_'//trim(c_io_vars(is))//'.tmp'//trim(io_ext)
@@ -1302,22 +1304,27 @@ program cans
         case('u')
           call load_one('w',trim(fname_save), &
                         MPI_COMM_WORLD,ng,nh_io(:,is),nh_g,lo,hi,io_vars(is)%arr,trim(c_io_vars(is)),time,istep, &
-                        xf_g,yc_g,zc_g)
+                        xf_g,yc_g,zc_g,is_written=is_written)
         case('v')
           call load_one('w',trim(fname_save), &
                         MPI_COMM_WORLD,ng,nh_io(:,is),nh_g,lo,hi,io_vars(is)%arr,trim(c_io_vars(is)),time,istep, &
-                        xc_g,yf_g,zc_g)
+                        xc_g,yf_g,zc_g,is_written=is_written)
         case('w')
           call load_one('w',trim(fname_save), &
                         MPI_COMM_WORLD,ng,nh_io(:,is),nh_g,lo,hi,io_vars(is)%arr,trim(c_io_vars(is)),time,istep, &
-                        xc_g,yc_g,zf_g)
+                        xc_g,yc_g,zf_g,is_written=is_written)
         case default
           call load_one('w',trim(fname_save), &
                         MPI_COMM_WORLD,ng,nh_io(:,is),nh_g,lo,hi,io_vars(is)%arr,trim(c_io_vars(is)),time,istep, &
-                        xc_g,yc_g,zc_g)
+                        xc_g,yc_g,zc_g,is_written=is_written)
         end select
+        is_saved = is_saved.and.is_written
       end do
-      if(is_save_tmp) then
+      !
+      ! an incomplete checkpoint does not replace the previous one, and its slot is used again by the next one
+      !
+      if(.not.is_saved.and.is_overwrite_save.and.nsaves_max > 0) savecounter = savecounter - 1
+      if(is_saved.and.is_save_tmp) then
         call MPI_BARRIER(MPI_COMM_WORLD,ierr)
         if(myid == 0) then
           do is=1,nio_s
@@ -1327,7 +1334,7 @@ program cans
           end do
         end if
       end if
-      if(.not.is_overwrite_save.or.nsaves_max > 0) then
+      if(is_saved.and.(.not.is_overwrite_save.or.nsaves_max > 0)) then
         !
         ! fld_*.<ext> -> last checkpoint file (symbolic link)
         !
@@ -1336,7 +1343,7 @@ program cans
                          'fld_'//trim(c_io_vars(is))//trim(io_ext))
         end do
       end if
-      if(is_full_restart) then
+      if(is_saved.and.is_full_restart) then
         !
         ! time steps, and wall force and heat loss (of each scalar) of the previous time step
         !
@@ -1349,13 +1356,18 @@ program cans
           call gen_alias(myid,trim(datadir),trim(filename)//'_dt.out','fld_dt.out')
         end if
       end if
-      if(is_overwrite_save.and.nsaves_max > 0) then
+      if(is_saved.and.is_overwrite_save.and.nsaves_max > 0) then
         var(1) = 1._rp*istep
         var(2) = time
         var(3) = 1.*savecounter
         call out0d(trim(datadir)//'log_checkpoints.out',3,var)
       end if
-      if(myid == 0) print*, '*** Checkpoint saved at time = ', time, 'time step = ', istep, '. ***'
+      if(is_saved) then
+        if(myid == 0) print*, '*** Checkpoint saved at time = ', time, 'time step = ', istep, '. ***'
+      else
+        if(myid == 0) print*, '*** WARNING: checkpoint not saved at time = ', time, 'time step = ', istep, &
+                              ': files not written completely, previous checkpoint kept. ***'
+      end if
     end if
     if(is_timing) then
       !$acc wait(1)

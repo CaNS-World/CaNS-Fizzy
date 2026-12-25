@@ -33,7 +33,7 @@ module mod_vof_split
   !
   ! the volume fraction needs two halo layers for the advection (the interface is also reconstructed in the
   ! first one, whose cells are the donors of the fluxes entering the subdomain), and four for the interface
-  ! curvature, computed from height functions in nine-cell columns
+  ! curvature, computed from height functions in columns of up to nine cells
   !
   use mpi
   use mod_types
@@ -47,7 +47,7 @@ module mod_vof_split
   implicit none
   private
   public vof_split_init,vof_split_advance,vof_split_velocity,vof_split_curvature,vof_split_curvature_reset, &
-         vof_split_diagnostics,vof_split_contact_angle,markers_sum,vof_marker
+         vof_split_diagnostics,vof_split_contact_angle,markers_sum,vof_marker,nfill_kappa
   !
   type :: vof_marker
     real(rp), pointer, contiguous, dimension(:,:,:) :: psi => null() ! volume fraction of a marker (see `vof_split_advance`)
@@ -55,13 +55,16 @@ module mod_vof_split
   !
   real(rp), parameter :: cfl_max = 0.5_rp    ! maximum CFL number of a sweep
   !
-  ! (the two tolerances on the volume fraction, `psi_eps` of `mod_param` and `eps_hf`, sit above its round-off:
-  ! their double-precision values, or a multiple of the machine epsilon in single precision, 1.2e-4 and 1.2e-3)
+  ! (the tolerances on the volume fraction, `psi_eps` of `mod_param`, `eps_hf` and `eps_mon`, sit above its round-off:
+  ! their double-precision values, or a multiple of the machine epsilon in single precision, 1.2e-4, 1.2e-3 and 1.2e-3)
   !
-  integer , parameter :: nq_hf   = 4         ! half-length of the height-function columns (nine cells)
+  integer , parameter :: nq_hf   = 4         ! maximum half-length of the height-function columns (nine cells)
   real(rp), parameter :: eps_hf  = max(1.e-6_rp ,1.e4_rp*epsilon(1._rp)) ! tolerance for pure cells at the ends of the
                                                                          ! height-function columns
+  real(rp), parameter :: eps_mon = max(1.e-3_rp ,1.e4_rp*epsilon(1._rp)) ! tolerance for a monotonic volume fraction
+                                                                         ! along them
   real(rp), parameter :: kappa_undef = huge(1._rp) ! marks cells without a curvature estimate (intermediate stages)
+  integer , parameter :: nfill_kappa = 2     ! number of times that these cells are filled from their neighbours
   integer , parameter :: nh_mom     = 2      ! halo width of the fields transported with the sweeps (donor-region slopes)
   integer , parameter :: lim_band   = 3      ! slope limiter in the interface band: van Leer (1), MC (2), superbee (3)
   integer , parameter :: slope_bulk = 2      ! slope elsewhere: Fromm (1), Lax-Wendroff (2)
@@ -450,7 +453,7 @@ module mod_vof_split
       integer :: is
       if(nscal_tr == 0) then
         call transport_sweep(idir,n,nh_v,nh_s,nh_psi,nh_g,dl,dzf,dzci,dzfi,wzc,dts,tc,rho12,rhocp12(:,1),is_bound_phys, &
-                             vel,u,v,w,psi,1,3,sb(:,:,:,1),as(:,:,:,1))
+                             vel,u,v,w,psi,1,3)
       else
         call transport_sweep(idir,n,nh_v,nh_s,nh_psi,nh_g,dl,dzf,dzci,dzfi,wzc,dts,tc,rho12,rhocp12(:,1),is_bound_phys, &
                              vel,u,v,w,psi,0,3,sb(:,:,:,1),as(:,:,:,1),scalars(1)%val)
@@ -1005,7 +1008,8 @@ module mod_vof_split
     ! conservative transport along direction idir, after the volume-fraction update of the sweep, of the
     ! quantities per unit mass iq = iq_lo,...,iq_hi: the three velocity components (iq = 1,2,3) on their
     ! staggered control volumes and a cell-centred scalar (iq = 0; its work arrays are sbq and asq, parts of sb
-    ! and as, and s its value at the beginning of the time step), with the masses per unit volume of
+    ! and as, and s its value at the beginning of the time step; the three are absent without scalars, since
+    ! the presence check of the 1x1x1 placeholders fails on GPUs), with the masses per unit volume of
     ! the two phases rho12 (densities) and rhocp12 (heat capacities), respectively; the transport is
     ! synchronized with the volume-fraction sweep (Huang et al., arXiv:2606.02467):
     !  - the mass fluxes through the control-volume faces are those of the volume fraction, averaged as the
@@ -1037,8 +1041,8 @@ module mod_vof_split
     real(rp), intent(in   ), dimension(1-nh_v:,1-nh_v:,1-nh_v:)       :: vel,u,v,w
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
     integer , intent(in   ) :: iq_lo,iq_hi
-    real(rp), intent(inout), dimension(1-nh_mom:,1-nh_mom:,1-nh_mom:) :: sbq
-    real(rp), intent(in   ), dimension(0:,0:,0:) :: asq
+    real(rp), intent(inout), dimension(1-nh_mom:,1-nh_mom:,1-nh_mom:), optional :: sbq
+    real(rp), intent(in   ), dimension(0:,0:,0:), optional :: asq
     real(rp), intent(in   ), dimension(1-nh_s:,1-nh_s:,1-nh_s:), optional :: s
     real(rp) :: c2,dc,c2m,dcm,c2s,dcs,dl_d,dli_d,w1,w2,w1d,rext,ext_d,mf,mass,dil1,dil1m,dil1s,dil2,rh1,rh2, &
                 rho_o,rho_n,qm,q0,qp,qa,qn
@@ -1476,15 +1480,17 @@ module mod_vof_split
     !
     ! interface curvature (sign convention of Fizzy: kappa = -div(n), n pointing into phase 1), in stages
     ! separated by halo exchanges of kappa (without Dirichlet conditions, see `ifc_geometry`):
-    !   1. height functions (nine-cell columns) in interfacial cells, along the directions in decreasing order
-    !      of the MYC normal components
-    !   2. interfacial cells without valid heights: average of the height-function curvatures of the
-    !      neighbouring interfacial cells
-    !   3. full or empty cells next to interfacial cells: average of the curvatures of the latter (used by the
-    !      face interpolation of the surface tension force); zero elsewhere
+    !   1. height functions (columns of up to nine cells) in interfacial cells, along the directions in
+    !      decreasing order of the MYC normal components
+    !   2. interfacial cells without valid heights: average of the curvatures of the neighbouring interfacial
+    !      cells that have one; called `nfill_kappa` times, to also reach cells further from valid heights
+    !   3. interfacial cells still without curvature: zero; full or empty cells next to interfacial cells: average
+    !      of the curvatures of the latter (used by the face interpolation of the surface tension force), except
+    !      between two interfaces, where the average would mix their curvatures: zero, i.e. no curvature, and the
+    !      face takes that of the interfacial cell (see `kappa_face` of `mod_mom`); zero elsewhere
     ! with `normx`, `normy`, `normz`, also the unit normals pointing into phase 1 (for the Marangoni force): from
     ! height functions (MYC where they are not valid) in stage 1, and the mean of those of the interfacial
-    ! neighbours in stage 3
+    ! neighbours in stage 3 (zero between two interfaces)
     !
     implicit none
     integer , intent(in   ) :: istage
@@ -1497,7 +1503,7 @@ module mod_vof_split
     real(rp), intent(inout), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz
     real(rp) :: fc,ksum,kcnt,sx,sy,sz,s
     integer  :: i,j,k,ii,jj,kk,q,il,lin,n1,n2
-    logical  :: is_nrm
+    logical  :: is_nrm,is_ifc_m,is_ifc_p,is_gap
     !
     is_nrm = present(normx)
     select case(istage)
@@ -1536,8 +1542,8 @@ module mod_vof_split
       call hf_list(1,1,1,n(1),n(2),nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,nxu=normx,nyu=normy,nzu=normz)
     case(2)
       !
-      ! (only the listed interfacial cells are visited; the few of them without height-function curvature
-      ! are counted with atomics, on the device, and take their new value once all are computed)
+      ! (only the listed interfacial cells are visited; the few of them without curvature are counted with
+      ! atomics, on the device, and take their new value once all are computed)
       !
       n1 = n(1)
       n2 = n(2)
@@ -1568,10 +1574,7 @@ module mod_vof_split
             !$omp atomic update
             kappa_stats(2) = kappa_stats(2) + 1._rp
           else
-            kap(i,j,k) = 0._rp
-            !$acc atomic update
-            !$omp atomic update
-            kappa_stats(3) = kappa_stats(3) + 1._rp
+            kap(i,j,k) = kappa_undef
           end if
         else
           kap(i,j,k) = kappa(i,j,k)
@@ -1587,12 +1590,33 @@ module mod_vof_split
         kappa(i,j,k) = kap(i,j,k)
       end do
     case(3)
+      n1 = n(1)
+      n2 = n(2)
+      !$acc parallel     loop default(present) private(lin,i,j,k) async(1)
+      !$omp target teams loop                  private(lin,i,j,k)
+      do il=1,nlist(1)
+        lin = ilist(il)
+        i = 1+mod(lin,n1)
+        j = 1+mod(lin/n1,n2)
+        k = 1+lin/(n1*n2)
+        if(kappa(i,j,k) == kappa_undef) then
+          kappa(i,j,k) = 0._rp
+          !$acc atomic update
+          !$omp atomic update
+          kappa_stats(3) = kappa_stats(3) + 1._rp
+        end if
+      end do
       !
       ! (in place: only the curvature of interfacial cells is read, and only that of the other cells, zero
-      ! since the first stage, is written)
+      ! since the first stage, is written; the halo cells may still have an undefined one)
       !
-      !$acc parallel     loop collapse(3) default(present) private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s) async(1)
-      !$omp target teams loop collapse(3)                  private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s)
+      ! a cell is between two interfaces if, on both sides along a direction, its neighbour is interfacial and the
+      ! cell behind this one is mostly of the other phase
+      !
+      !$acc parallel     loop collapse(3) default(present) &
+      !$acc private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s,is_ifc_m,is_ifc_p,is_gap) async(1)
+      !$omp target teams loop collapse(3) &
+      !$omp private(fc,ksum,kcnt,ii,jj,kk,sx,sy,sz,s,is_ifc_m,is_ifc_p,is_gap)
       do k=1,n(3)
         do j=1,n(2)
           do i=1,n(1)
@@ -1603,13 +1627,17 @@ module mod_vof_split
               sx = 0._rp
               sy = 0._rp
               sz = 0._rp
+              is_ifc_m = .false.
+              is_gap   = .false.
               do q=1,6
                 ii = merge(merge(-1,1,q == 1),0,q <= 2)
                 jj = merge(merge(-1,1,q == 3),0,q == 3 .or. q == 4)
                 kk = merge(merge(-1,1,q == 5),0,q >= 5)
                 fc = psi(i+ii,j+jj,k+kk)
+                is_ifc_p = .false.
                 if(fc > psi_eps .and. fc < 1._rp-psi_eps) then
-                  ksum = ksum + kappa(i+ii,j+jj,k+kk)
+                  is_ifc_p = abs(psi(i+2*ii,j+2*jj,k+2*kk)-psi(i,j,k)) > 0.5_rp
+                  if(kappa(i+ii,j+jj,k+kk) /= kappa_undef) ksum = ksum + kappa(i+ii,j+jj,k+kk)
                   kcnt = kcnt + 1._rp
                   if(is_nrm) then
                     sx = sx + normx(i+ii,j+jj,k+kk)
@@ -1617,9 +1645,11 @@ module mod_vof_split
                     sz = sz + normz(i+ii,j+jj,k+kk)
                   end if
                 end if
+                is_gap   = is_gap .or. (mod(q,2) == 0 .and. is_ifc_m .and. is_ifc_p) ! (q odd, even: the two sides)
+                is_ifc_m = is_ifc_p
               end do
-              if(kcnt > 0._rp) kappa(i,j,k) = ksum/kcnt
-              if(is_nrm) then
+              if(kcnt > 0._rp .and. .not.is_gap) kappa(i,j,k) = ksum/kcnt
+              if(is_nrm .and. .not.is_gap) then
                 s = sqrt(sx**2+sy**2+sz**2)
                 if(s > 0._rp) then
                   normx(i,j,k) = sx/s
@@ -1637,7 +1667,7 @@ module mod_vof_split
   subroutine hf_list(ilo,jlo,klo,ni,nj,nh_psi,nh_ifc,nh_g,dl,dzf,psi,kappa,mx,my,mz,nxu,nyu,nzu)
     !
     ! height-function geometry of the cells of the compacted list ilist (packed indices, with offsets ilo,
-    ! jlo, klo and dimensions ni, nj): MYC normal, and height functions (nine-cell columns) along the
+    ! jlo, klo and dimensions ni, nj): MYC normal, and height functions (see `hf_heights` of `mod_plic`) along the
     ! directions in decreasing order of the MYC normal components (cell-scaled), until valid ones are found;
     ! with `kappa`, the curvature is stored in it (kappa_undef where the heights are not valid), and the cells
     ! with valid heights are counted in kappa_stats(1); without it, the normal in cell-scaled coordinates
@@ -1663,9 +1693,9 @@ module mod_vof_split
     real(rp), dimension(-1:1,-1:1) :: hgt
     real(rp), dimension(3) :: dm,dp,m,h,nrm
     logical , dimension(3) :: act
-    logical  :: is_valid,is_act1,is_act2,is_act3,is_curv,is_nrm
-    real(rp) :: dx,dy,kap_c,sgn,lo,hi,dqq,vol,fq,f0,f1,na,nb,nq,s
-    integer  :: i,j,k,q,il,lin,a,b,r,d,d1,d2,d3,ia,ib,itmp,ic,jc,kc
+    logical  :: is_valid,is_end,is_act1,is_act2,is_act3,is_curv,is_nrm
+    real(rp) :: dx,dy,kap_c,sgn,dqq,fq,fo,f0,f1,na,nb,nq,s
+    integer  :: i,j,k,q,qs,il,lin,a,b,r,d,d1,d2,d3,ia,ib,itmp,ic,jc,kc,iside
     !
     is_curv = present(kappa)
     is_nrm  = is_curv .and. present(nxu)
@@ -1675,11 +1705,11 @@ module mod_vof_split
     is_act2 = is_active(2)
     is_act3 = is_active(3)
     !$acc parallel                       loop default(present) &
-    !$acc private(m,act,c3,dz3,hgt,dm,dp,h,nrm,lin,i,j,k,kap_c,is_valid,d1,d2,d3,itmp,d,ia,ib,lo,hi,f0,f1,sgn,vol,fq,dqq) &
-    !$acc private(na,nb,nq,s) async(1)
+    !$acc private(m,act,c3,dz3,hgt,dm,dp,h,nrm,lin,i,j,k,kap_c,is_valid,is_end,d1,d2,d3,itmp,d,ia,ib,qs,f0,f1,sgn,fq,fo) &
+    !$acc private(dqq,na,nb,nq,s) async(1)
     !$omp target teams distribute parallel do &
-    !$omp private(m,act,c3,dz3,hgt,dm,dp,h,nrm,lin,i,j,k,kap_c,is_valid,d1,d2,d3,itmp,d,ia,ib,lo,hi,f0,f1,sgn,vol,fq,dqq) &
-    !$omp private(na,nb,nq,s)
+    !$omp private(m,act,c3,dz3,hgt,dm,dp,h,nrm,lin,i,j,k,kap_c,is_valid,is_end,d1,d2,d3,itmp,d,ia,ib,qs,f0,f1,sgn,fq,fo) &
+    !$omp private(dqq,na,nb,nq,s)
     do il=1,nlist(1)
       lin = ilist(il)
       i = ilo+mod(lin,ni)
@@ -1718,38 +1748,33 @@ module mod_vof_split
         if(.not.act(d)) cycle
         ia = merge(2,1,d == 1)
         ib = merge(2,3,d == 3)
-        lo = 0.5_rp*merge(dzf(k),merge(dx,dy,d == 1),d == 3)
-        hi = lo
-        do q=1,nq_hf
-          lo = lo + merge(dzf(k-q),merge(dx,dy,d == 1),d == 3)
-          hi = hi + merge(dzf(k+q),merge(dx,dy,d == 1),d == 3)
-        end do
-        f0 = psi(i+merge(-nq_hf,0,d == 1),j+merge(-nq_hf,0,d == 2),k+merge(-nq_hf,0,d == 3))
-        f1 = psi(i+merge( nq_hf,0,d == 1),j+merge( nq_hf,0,d == 2),k+merge( nq_hf,0,d == 3))
-        sgn = 0._rp
-        if(     f0 >= 1._rp-eps_hf .and. f1 <= eps_hf) then
-          sgn =  1._rp
-        else if(f0 <= eps_hf .and. f1 >= 1._rp-eps_hf) then
-          sgn = -1._rp
-        end if
-        is_valid = sgn /= 0._rp
+        f0 = psi(i+merge(-1,0,d == 1),j+merge(-1,0,d == 2),k+merge(-1,0,d == 3))
+        f1 = psi(i+merge( 1,0,d == 1),j+merge( 1,0,d == 2),k+merge( 1,0,d == 3))
+        sgn = merge(1._rp,-1._rp,f0 > f1)
+        is_valid = .true.
         hgt(:,:) = 0._rp
         do b=-1,1
           do a=-1,1
-            vol = 0._rp
-            do q=-nq_hf,nq_hf
-              fq  = psi(i+merge(q,a,d == 1),j+merge(q,merge(a,b,d == 1),d == 2),k+merge(q,b,d == 3))
-              dqq = merge(dzf(k+q),merge(dx,dy,d == 1),d == 3)
-              if(q == -nq_hf) f0 = fq
-              if(q ==  nq_hf) f1 = fq
-              vol = vol + fq*dqq
+            do iside=-1,1,2
+              !
+              ! from the central cell (half of it for each side) to the nearest full or empty cell
+              !
+              fo = 0._rp
+              is_end = .false.
+              do q=0,nq_hf
+                qs  = iside*q
+                fq  = psi(i+merge(qs,a,d == 1),j+merge(qs,merge(a,b,d == 1),d == 2),k+merge(qs,b,d == 3))
+                dqq = merge(dzf(k+merge(qs,0,d == 3)),merge(dx,dy,d == 1),d == 3)
+                if(q == 0) dqq = 0.5_rp*dqq
+                if(sgn*iside > 0._rp) fq = 1._rp-fq
+                hgt(a,b) = hgt(a,b) + iside*(1._rp-fq)*dqq
+                is_valid = is_valid .and. fq >= fo-eps_mon
+                is_end   = q > 0 .and. fq >= 1._rp-eps_hf
+                if(is_end .or. .not.is_valid) exit
+                fo = fq
+              end do
+              is_valid = is_valid .and. is_end
             end do
-            if(sgn > 0._rp) then
-              is_valid = is_valid .and. f0 >= 1._rp-eps_hf .and. f1 <= eps_hf
-            else
-              is_valid = is_valid .and. f0 <= eps_hf .and. f1 >= 1._rp-eps_hf
-            end if
-            hgt(a,b) = merge(vol-lo,hi-vol,sgn > 0._rp)
           end do
         end do
         if(is_valid) then

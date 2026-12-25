@@ -37,7 +37,7 @@ module mod_impdiff
          impdiff_vc_scal_rhs,impdiff_vc_scal_updt,impdiff_vc_scal_solve, &
 #endif
          impdiff_wall_force,impdiff_updt_forcing,impdiff_wall_heat,impdiff_updt_forcing_s, &
-         visc_coeffs
+         visc_coeffs,visc
   real(rp), allocatable, dimension(:,:,:), save :: cw              ! work array of the line solver
   real(rp), allocatable, dimension(:,:,:), save :: dud,dvd,dwd,dsd ! implicit terms at the old time level
 #if !defined(_CONSTANT_COEFFS_POISSON)
@@ -69,8 +69,8 @@ module mod_impdiff
       !$omp target enter data map(alloc:dud,dvd,dwd)
     end if
     call visc_coeffs(mu12,mu,dmu,itp)
-    !$acc parallel                       loop collapse(3) default(present) private(muzp,muzm) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(muzp,muzm)
+    !$acc parallel     loop collapse(3) default(present) private(muzp,muzm) async(1)
+    !$omp target teams loop collapse(3)                  private(muzp,muzm)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -329,10 +329,10 @@ module mod_impdiff
     !
     call visc_coeffs(mu12,mu,dmu,itp)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
-    !$acc parallel                       loop collapse(3) default(present) &
+    !$acc parallel     loop collapse(3) default(present) &
     !$acc private(muxp,muxm,muyp,muym,muzp,muzm,c_ccc,c_pcc,c_mcc,c_cpc,c_cmc,c_ccp,c_ccm,c_ppc,c_pmc,c_mpc,c_pcp,c_pcm) &
     !$acc private(c_mcp,c_cpp,c_cpm,c_cmp) async(1)
-    !$omp target teams distribute parallel do collapse(3) &
+    !$omp target teams loop collapse(3) &
     !$omp private(muxp,muxm,muyp,muym,muzp,muzm,c_ccc,c_pcc,c_mcc,c_cpc,c_cmc,c_ccp,c_ccm,c_ppc,c_pmc,c_mpc,c_pcp,c_pcm) &
     !$omp private(c_mcp,c_cpp,c_cpm,c_cmp)
     do k=1,n(3)
@@ -420,7 +420,7 @@ module mod_impdiff
   end subroutine impdiff_vc_mom_updt
   !
   subroutine impdiff_vc_mom_solve(ng,lo,hi,n,nh_v,nh_psi,nh_g,cbc,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi, &
-                                  u,v,w)
+                                  is_reuse,u,v,w)
     !
     ! solves for the implicit half of the Crank-Nicolson integration, in correction form: with u_q the input
     ! velocity (which includes the explicit half, and whose halos and boundary values must be up to date),
@@ -440,17 +440,18 @@ module mod_impdiff
     real(rp), intent(in   )               :: theta
     real(rp), intent(in   ), dimension(2) :: rho12,mu12
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
+    logical , intent(in   ) :: is_reuse ! same coefficients as in the next calls, see `solver_vc_helmholtz`
     real(rp), intent(inout), dimension(1-nh_v:,1-nh_v:,1-nh_v:) :: u,v,w
     integer :: i,j,k
     !
     call alloc_hcoeffs(n)
     call impdiff_vc_mom_cmpt(n,nh_v,nh_psi,nh_g,dli,dzci,dzfi,mu12,psi,u,v,w,dud,dvd,dwd)
     call helmholtz_coeffs(n,nh_psi,nh_g,1,cbc(:,:,1),is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi,hcoeffs,dud)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dud)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,1,theta,is_reuse,hcoeffs,dud)
     call helmholtz_coeffs(n,nh_psi,nh_g,2,cbc(:,:,2),is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi,hcoeffs,dvd)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dvd)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,2,theta,is_reuse,hcoeffs,dvd)
     call helmholtz_coeffs(n,nh_psi,nh_g,3,cbc(:,:,3),is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi,hcoeffs,dwd)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dwd)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,3,theta,is_reuse,hcoeffs,dwd)
     !$acc parallel     loop collapse(3) default(present) async(1)
     !$omp target teams loop collapse(3)
     do k=1,n(3)
@@ -516,8 +517,8 @@ module mod_impdiff
     !
     call visc_coeffs(ka12,ka,dka,itp)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
-    !$acc parallel                       loop collapse(3) default(present) private(kaxp,kaxm,kayp,kaym,kazp,kazm) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(kaxp,kaxm,kayp,kaym,kazp,kazm)
+    !$acc parallel     loop collapse(3) default(present) private(kaxp,kaxm,kayp,kaym,kazp,kazm) async(1)
+    !$omp target teams loop collapse(3)                  private(kaxp,kaxm,kayp,kaym,kazp,kazm)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -561,12 +562,14 @@ module mod_impdiff
     end do
   end subroutine impdiff_vc_scal_updt
   !
-  subroutine impdiff_vc_scal_solve(ng,lo,hi,n,nh_s,nh_psi,nh_g,cbc,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,theta,rhocp12,ka12,psi,s)
+  subroutine impdiff_vc_scal_solve(iscal,ng,lo,hi,n,nh_s,nh_psi,nh_g,cbc,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,theta, &
+                                   rhocp12,ka12,psi,is_reuse,s)
     !
     ! solves for the implicit half of the Crank-Nicolson integration of the scalar diffusion, in correction
     ! form (see `impdiff_vc_mom_solve`); the halos and boundary values of `s` must be up to date
     !
     implicit none
+    integer , intent(in   )               :: iscal
     integer , intent(in   ), dimension(3) :: ng,lo,hi,n
     integer , intent(in   )               :: nh_s,nh_psi,nh_g
     character(len=1), intent(in   ), dimension(0:1,3) :: cbc,cbcpre
@@ -576,6 +579,7 @@ module mod_impdiff
     real(rp), intent(in   )               :: theta
     real(rp), intent(in   ), dimension(2) :: rhocp12,ka12
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
+    logical , intent(in   ) :: is_reuse ! same coefficients as in the next calls, see `solver_vc_helmholtz`
     real(rp), intent(inout), dimension(1-nh_s:,1-nh_s:,1-nh_s:) :: s
     integer :: i,j,k
     !
@@ -583,7 +587,7 @@ module mod_impdiff
     call impdiff_vc_scal_cmpt(n,nh_s,nh_psi,nh_g,dli,dzci,dzfi,ka12,psi,s,dsd)
     call helmholtz_coeffs(n,nh_psi,nh_g,0,cbc,is_bound,dli,dzc,dzf,dzci,dzfi,dzci,theta,rhocp12,ka12,psi, &
                           hcoeffs,dsd) ! (no weights needed)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dsd)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,3+iscal,theta,is_reuse,hcoeffs,dsd)
     !$acc parallel     loop collapse(3) default(present) async(1)
     !$omp target teams loop collapse(3)
     do k=1,n(3)
@@ -656,8 +660,8 @@ module mod_impdiff
     bxm = bc_type(cbc(0,1),is_bound(0,1)); bxp = bc_type(cbc(1,1),is_bound(1,1))
     bym = bc_type(cbc(0,2),is_bound(0,2)); byp = bc_type(cbc(1,2),is_bound(1,2))
     bzm = bc_type(cbc(0,3),is_bound(0,3)); bzp = bc_type(cbc(1,3),is_bound(1,3))
-    !$acc parallel                       loop collapse(3) default(present) private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node)
+    !$acc parallel     loop collapse(3) default(present) private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node) async(1)
+    !$omp target teams loop collapse(3)                  private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -1003,8 +1007,8 @@ module mod_impdiff
       !$omp target enter data map(alloc:dsd)
     end if
     call visc_coeffs(ka12,ka,dka,itp)
-    !$acc parallel                       loop collapse(3) default(present) private(kazp,kazm) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(kazp,kazm)
+    !$acc parallel     loop collapse(3) default(present) private(kazp,kazm) async(1)
+    !$omp target teams loop collapse(3)                  private(kazp,kazm)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -1075,8 +1079,8 @@ module mod_impdiff
     !
     call bc_ghost(cbc(0),2.*bc(0),-dzc(0 )*bc(0),sgn0,fac0)
     call bc_ghost(cbc(1),2.*bc(1), dzc(nz)*bc(1),sgn1,fac1)
-    !$acc parallel                       loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp) async(1)
-    !$omp target teams distribute parallel do collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp)
+    !$acc parallel     loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp) async(1)
+    !$omp target teams loop collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp)
     do j=1,n(2)
       do i=1,n(1)
         !
@@ -1161,8 +1165,8 @@ module mod_impdiff
     !
     call bc_ghost(cbc(0),bc(0),-dzf(0 )*bc(0),sgn0,fac0); if(cbc(0) == 'D') sgn0 = 0.
     call bc_ghost(cbc(1),bc(1), dzf(nz)*bc(1),sgn1,fac1); if(cbc(1) == 'D') sgn1 = 0.
-    !$acc parallel                       loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp) async(1)
-    !$omp target teams distribute parallel do collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp)
+    !$acc parallel     loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp) async(1)
+    !$omp target teams loop collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp)
     do j=1,n(2)
       do i=1,n(1)
         !
