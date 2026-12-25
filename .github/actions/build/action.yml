@@ -22,7 +22,7 @@ runs:
   steps:
     - name: Set up Intel oneAPI
       if: ${{ inputs.compiler == 'INTEL' }}
-      uses: rscohn2/setup-oneapi@5adaf7707c949f5eac18d6a8a33c1632dff6f3d8 # v0
+      uses: marcfehling/setup-oneapi@5adaf7707c949f5eac18d6a8a33c1632dff6f3d8 # v0
       with:
         components: |
           ifx
