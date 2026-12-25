@@ -69,8 +69,8 @@ module mod_impdiff
       !$omp target enter data map(alloc:dud,dvd,dwd)
     end if
     call visc_coeffs(mu12,mu,dmu,itp)
-    !$acc parallel                       loop collapse(3) default(present) private(muzp,muzm) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(muzp,muzm)
+    !$acc parallel     loop collapse(3) default(present) private(muzp,muzm) async(1)
+    !$omp target teams loop collapse(3)                  private(muzp,muzm)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -329,10 +329,10 @@ module mod_impdiff
     !
     call visc_coeffs(mu12,mu,dmu,itp)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
-    !$acc parallel                       loop collapse(3) default(present) &
+    !$acc parallel     loop collapse(3) default(present) &
     !$acc private(muxp,muxm,muyp,muym,muzp,muzm,c_ccc,c_pcc,c_mcc,c_cpc,c_cmc,c_ccp,c_ccm,c_ppc,c_pmc,c_mpc,c_pcp,c_pcm) &
     !$acc private(c_mcp,c_cpp,c_cpm,c_cmp) async(1)
-    !$omp target teams distribute parallel do collapse(3) &
+    !$omp target teams loop collapse(3) &
     !$omp private(muxp,muxm,muyp,muym,muzp,muzm,c_ccc,c_pcc,c_mcc,c_cpc,c_cmc,c_ccp,c_ccm,c_ppc,c_pmc,c_mpc,c_pcp,c_pcm) &
     !$omp private(c_mcp,c_cpp,c_cpm,c_cmp)
     do k=1,n(3)
@@ -517,8 +517,8 @@ module mod_impdiff
     !
     call visc_coeffs(ka12,ka,dka,itp)
     dxi2 = dli(1)**2; dyi2 = dli(2)**2
-    !$acc parallel                       loop collapse(3) default(present) private(kaxp,kaxm,kayp,kaym,kazp,kazm) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(kaxp,kaxm,kayp,kaym,kazp,kazm)
+    !$acc parallel     loop collapse(3) default(present) private(kaxp,kaxm,kayp,kaym,kazp,kazm) async(1)
+    !$omp target teams loop collapse(3)                  private(kaxp,kaxm,kayp,kaym,kazp,kazm)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -660,8 +660,8 @@ module mod_impdiff
     bxm = bc_type(cbc(0,1),is_bound(0,1)); bxp = bc_type(cbc(1,1),is_bound(1,1))
     bym = bc_type(cbc(0,2),is_bound(0,2)); byp = bc_type(cbc(1,2),is_bound(1,2))
     bzm = bc_type(cbc(0,3),is_bound(0,3)); bzp = bc_type(cbc(1,3),is_bound(1,3))
-    !$acc parallel                       loop collapse(3) default(present) private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node)
+    !$acc parallel     loop collapse(3) default(present) private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node) async(1)
+    !$omp target teams loop collapse(3)                  private(vol,rhop,cc,psic,cxm,cxp,cym,cyp,czm,czp,is_node)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -1007,8 +1007,8 @@ module mod_impdiff
       !$omp target enter data map(alloc:dsd)
     end if
     call visc_coeffs(ka12,ka,dka,itp)
-    !$acc parallel                       loop collapse(3) default(present) private(kazp,kazm) async(1)
-    !$omp target teams distribute parallel do collapse(3)                  private(kazp,kazm)
+    !$acc parallel     loop collapse(3) default(present) private(kazp,kazm) async(1)
+    !$omp target teams loop collapse(3)                  private(kazp,kazm)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -1079,8 +1079,8 @@ module mod_impdiff
     !
     call bc_ghost(cbc(0),2.*bc(0),-dzc(0 )*bc(0),sgn0,fac0)
     call bc_ghost(cbc(1),2.*bc(1), dzc(nz)*bc(1),sgn1,fac1)
-    !$acc parallel                       loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp) async(1)
-    !$omp target teams distribute parallel do collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp)
+    !$acc parallel     loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp) async(1)
+    !$omp target teams loop collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psic,psip,muzm,muzp)
     do j=1,n(2)
       do i=1,n(1)
         !
@@ -1165,8 +1165,8 @@ module mod_impdiff
     !
     call bc_ghost(cbc(0),bc(0),-dzf(0 )*bc(0),sgn0,fac0); if(cbc(0) == 'D') sgn0 = 0.
     call bc_ghost(cbc(1),bc(1), dzf(nz)*bc(1),sgn1,fac1); if(cbc(1) == 'D') sgn1 = 0.
-    !$acc parallel                       loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp) async(1)
-    !$omp target teams distribute parallel do collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp)
+    !$acc parallel     loop collapse(2) default(present) private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp) async(1)
+    !$omp target teams loop collapse(2)                  private(a,b,c,d,rhop,z,cwm,pm,psim,psip,muzm,muzp)
     do j=1,n(2)
       do i=1,n(1)
         !
