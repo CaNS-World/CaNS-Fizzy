@@ -7,7 +7,7 @@
 module mod_mom
   use mpi
   use mod_param, only: is_boussinesq_buoyancy,is_harmonic_interpolation,is_ifc_split,is_visc_limiter, &
-                       is_brackbill_normalization,psi_eps,marangoni_normals
+                       is_brackbill_normalization,is_ifc_plic,psi_eps,marangoni_normals
   use mod_types
   implicit none
   private
@@ -918,6 +918,20 @@ module mod_mom
     mu_l = min(mu_c,(rho+drho*c)*merge(nu1,nu2,c >= 0.5_rp))
   end function mu_lim_cell
   !
+  pure real(rp) function kappa_face(kappa_m,kappa_p) result(kappa_f)
+    !
+    ! interface curvature at the face between two cells with the geometric volume-of-fluid method: the mean of the
+    ! curvatures of the cells, where a cell without curvature (zero) does not enter: that is the case of a full or
+    ! empty cell between two interfaces (see `vof_split_curvature`), whose faces then take the curvature of the
+    ! interface that crosses them, and not a mix of both, and of an interfacial cell without an estimate
+    !
+    implicit none
+    real(rp), intent(in) :: kappa_m,kappa_p
+    !$acc routine seq
+    kappa_f = 0.5_rp*(kappa_p+kappa_m)
+    if(kappa_m == 0._rp .or. kappa_p == 0._rp) kappa_f = kappa_p+kappa_m
+  end function kappa_face
+  !
   subroutine mom_xyz_a_cons(n,nh_v,nh_psi,nh_ifc,nh_g,dli,dzci,dzfi,wzc,rho12,psi,psio,psiflx_x,psiflx_y,psiflx_z,ua,va,wa, &
                             factor1,factor2,factor12,dudt,dvdt,dwdt,dudto,dvdto,dwdto,u,v,w)
     !
@@ -1121,11 +1135,12 @@ module mod_mom
 #endif
     real(rp) :: dudt_aux,dvdt_aux,dwdt_aux
     real(rp) :: surf_factor
-    logical  :: is_buoyant,is_brack,is_fs
+    logical  :: is_buoyant,is_brack,is_plic,is_fs
     !
     is_buoyant = is_boussinesq_buoyancy.and.present(s)
     is_fs = present(fsx)
     is_brack = is_brackbill_normalization
+    is_plic  = is_ifc_plic
     rho     = rho12(2); drho = rho12(1)-rho12(2)
     rho0i   = 1._rp/rho0
     rhobeta = rho12(2)*beta12(2); drhobeta = rho12(1)*beta12(1)- rho12(2)*beta12(2)
@@ -1193,9 +1208,15 @@ module mod_mom
           dvdt_aux = bforcey + (rhoyp-rhoy_av)*gaccy
           dwdt_aux = bforcez + (rhozp-rhoz_av)*gaccz
           !
-          skappaxp = 0.5*(k_pcc+k_ccc)*surf_factor
-          skappayp = 0.5*(k_cpc+k_ccc)*surf_factor
-          skappazp = 0.5*(k_ccp+k_ccc)*surf_factor
+          if(.not.is_plic) then
+            skappaxp = 0.5*(k_pcc+k_ccc)*surf_factor
+            skappayp = 0.5*(k_cpc+k_ccc)*surf_factor
+            skappazp = 0.5*(k_ccp+k_ccc)*surf_factor
+          else
+            skappaxp = kappa_face(k_ccc,k_pcc)*surf_factor
+            skappayp = kappa_face(k_ccc,k_cpc)*surf_factor
+            skappazp = kappa_face(k_ccc,k_ccp)*surf_factor
+          end if
           if(is_brack) then
             skappaxp = skappaxp*rhoxp
             skappayp = skappayp*rhoyp
@@ -1316,11 +1337,12 @@ module mod_mom
     real(rp) :: gravx,gravy,gravz,surfsumx,surfsumy,surfsumz,buoyx,buoyy,buoyz
     real(rp) :: momx,momy,momz,force(3,4)
     logical :: is_cmptx,is_cmpty,is_cmptz
-    logical :: is_buoyant,is_brack,is_fs
+    logical :: is_buoyant,is_brack,is_plic,is_fs
     integer :: i,j,k,ierr
     !
     is_buoyant = is_boussinesq_buoyancy.and.present(s)
     is_brack = is_brackbill_normalization
+    is_plic  = is_ifc_plic
     is_fs = present(fsx)
     rho = rho12(2); drho = rho12(1)-rho12(2)
     rho0i = 1._rp/rho0
@@ -1373,9 +1395,15 @@ module mod_mom
           rhoy_old = rho+drho*0.5_rp*(co_cpc+co_ccc)
           rhoz_old = rho+drho*(wzc(k)*co_ccc+(1.-wzc(k))*co_ccp)
           !
-          skappaxp = 0.5_rp*(k_pcc+k_ccc)*surf_factor
-          skappayp = 0.5_rp*(k_cpc+k_ccc)*surf_factor
-          skappazp = 0.5_rp*(k_ccp+k_ccc)*surf_factor
+          if(.not.is_plic) then
+            skappaxp = 0.5_rp*(k_pcc+k_ccc)*surf_factor
+            skappayp = 0.5_rp*(k_cpc+k_ccc)*surf_factor
+            skappazp = 0.5_rp*(k_ccp+k_ccc)*surf_factor
+          else
+            skappaxp = kappa_face(k_ccc,k_pcc)*surf_factor
+            skappayp = kappa_face(k_ccc,k_cpc)*surf_factor
+            skappazp = kappa_face(k_ccc,k_ccp)*surf_factor
+          end if
           if(is_brack) then
             skappaxp = skappaxp*rhoxp
             skappayp = skappayp*rhoyp
@@ -1773,10 +1801,11 @@ module mod_mom
     logical , intent(in   ) :: is_init
     real(rp), intent(inout), dimension(:,:,:) :: fsx,fsy,fsz
     real(rp) :: rho,drho,dxi,dyi,dzci_c,surf_factor,skappaxp,skappayp,skappazp,surfx,surfy,surfz
-    logical  :: is_brack
+    logical  :: is_brack,is_plic
     integer  :: i,j,k
     !
     is_brack = is_brackbill_normalization
+    is_plic  = is_ifc_plic
     rho = rho12(2); drho = rho12(1)-rho12(2)
     dxi = dli(1)
     dyi = dli(2)
@@ -1788,9 +1817,15 @@ module mod_mom
       do j=1,n(2)
         do i=1,n(1)
           dzci_c = dzci(k)
-          skappaxp = 0.5*(kappa_m(i+1,j,k)+kappa_m(i,j,k))*surf_factor
-          skappayp = 0.5*(kappa_m(i,j+1,k)+kappa_m(i,j,k))*surf_factor
-          skappazp = 0.5*(kappa_m(i,j,k+1)+kappa_m(i,j,k))*surf_factor
+          if(.not.is_plic) then
+            skappaxp = 0.5*(kappa_m(i+1,j,k)+kappa_m(i,j,k))*surf_factor
+            skappayp = 0.5*(kappa_m(i,j+1,k)+kappa_m(i,j,k))*surf_factor
+            skappazp = 0.5*(kappa_m(i,j,k+1)+kappa_m(i,j,k))*surf_factor
+          else
+            skappaxp = kappa_face(kappa_m(i,j,k),kappa_m(i+1,j,k))*surf_factor
+            skappayp = kappa_face(kappa_m(i,j,k),kappa_m(i,j+1,k))*surf_factor
+            skappazp = kappa_face(kappa_m(i,j,k),kappa_m(i,j,k+1))*surf_factor
+          end if
           if(is_brack) then
             skappaxp = skappaxp*(rho + drho*0.5*(psi(i+1,j,k)+psi(i,j,k)))
             skappayp = skappayp*(rho + drho*0.5*(psi(i,j+1,k)+psi(i,j,k)))
@@ -1846,11 +1881,12 @@ module mod_mom
     real(rp), intent(inout), dimension(1-nh_v:,1-nh_v:,1-nh_v:) :: u,v,w
     real(rp), intent(in   ), dimension(1-nh_ifc:,1-nh_ifc:,1-nh_ifc:), optional :: normx,normy,normz ! (read with 'hf')
     real(rp) :: rho,drho,mu,dmu,bfac,mfac,dxi,dyi,hz_c
-    real(rp) :: fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max,ma,mb,mc,mm2
-    logical  :: is_brack
+    real(rp) :: fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max,ma,mb,mc,mm2,kappaxp,kappayp,kappazp
+    logical  :: is_brack,is_plic
     integer  :: i,j,k,p,q,inrm
     !
     is_brack = is_brackbill_normalization
+    is_plic  = is_ifc_plic
     select case(trim(marangoni_normals))
     case('compact')
       inrm = 1
@@ -1865,7 +1901,7 @@ module mod_mom
     mfac = 2._rp/(mu12(1) +mu12(2) )
     dxi = dli(1); dyi = dli(2)
     !$acc parallel loop collapse(3) default(present) &
-    !$acc private(hz_c,fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max,ma,mb,mc,mm2,p,q) async(1)
+    !$acc private(hz_c,fx,fy,fz,ga,gb,gc,sa,sb,sc,gm2,psif,c_min,c_max,ma,mb,mc,mm2,kappaxp,kappayp,kappazp,p,q) async(1)
     do k=1,n(3)
       do j=1,n(2)
         do i=1,n(1)
@@ -1883,6 +1919,15 @@ module mod_mom
                       psi(i  ,j  ,k-1),psi(i+1,j  ,k-1),psi(i  ,j+1,k-1))
           if(c_max-c_min <= psi_eps) cycle
           hz_c = dzci(k)*dzci(k-1)/(dzci(k)+dzci(k-1)) ! (factor of the centred difference along z)
+          if(.not.is_plic) then
+            kappaxp = 0.5*(kappa(i+1,j,k)+kappa(i,j,k))
+            kappayp = 0.5*(kappa(i,j+1,k)+kappa(i,j,k))
+            kappazp = 0.5*(kappa(i,j,k+1)+kappa(i,j,k))
+          else
+            kappaxp = kappa_face(kappa(i,j,k),kappa(i+1,j,k))
+            kappayp = kappa_face(kappa(i,j,k),kappa(i,j+1,k))
+            kappazp = kappa_face(kappa(i,j,k),kappa(i,j,k+1))
+          end if
           !
           ! x face
           !
@@ -1894,7 +1939,7 @@ module mod_mom
           sb = 0.25*((s(i,j+1,k)-s(i,j-1,k))+(s(i+1,j+1,k)-s(i+1,j-1,k)))*dyi
           sc = 0.5*((s(i,j,k+1)-s(i,j,k-1))+(s(i+1,j,k+1)-s(i+1,j,k-1)))*hz_c
           gm2 = ga**2+gb**2+gc**2
-          fx = dsigma*(0.5*(s(i+1,j,k)+s(i,j,k))-s_ref)*0.5*(kappa(i+1,j,k)+kappa(i,j,k))*ga
+          fx = dsigma*(0.5*(s(i+1,j,k)+s(i,j,k))-s_ref)*kappaxp*ga
           if(is_brack) fx = fx*(rho+drho*psif)*bfac
           select case(inrm)
           case(1) ! (mean of the gradients of psi at the vertices of the face)
@@ -1934,7 +1979,7 @@ module mod_mom
           sb = 0.25*((s(i+1,j,k)-s(i-1,j,k))+(s(i+1,j+1,k)-s(i-1,j+1,k)))*dxi
           sc = 0.5*((s(i,j,k+1)-s(i,j,k-1))+(s(i,j+1,k+1)-s(i,j+1,k-1)))*hz_c
           gm2 = ga**2+gb**2+gc**2
-          fy = dsigma*(0.5*(s(i,j+1,k)+s(i,j,k))-s_ref)*0.5*(kappa(i,j+1,k)+kappa(i,j,k))*ga
+          fy = dsigma*(0.5*(s(i,j+1,k)+s(i,j,k))-s_ref)*kappayp*ga
           if(is_brack) fy = fy*(rho+drho*psif)*bfac
           select case(inrm)
           case(1)
@@ -1974,7 +2019,7 @@ module mod_mom
           sb = 0.25*((s(i+1,j,k)-s(i-1,j,k))+(s(i+1,j,k+1)-s(i-1,j,k+1)))*dxi
           sc = 0.25*((s(i,j+1,k)-s(i,j-1,k))+(s(i,j+1,k+1)-s(i,j-1,k+1)))*dyi
           gm2 = ga**2+gb**2+gc**2
-          fz = dsigma*(0.5*(s(i,j,k+1)+s(i,j,k))-s_ref)*0.5*(kappa(i,j,k+1)+kappa(i,j,k))*ga
+          fz = dsigma*(0.5*(s(i,j,k+1)+s(i,j,k))-s_ref)*kappazp*ga
           if(is_brack) fz = fz*(rho+drho*psif)*bfac
           select case(inrm)
           case(1)
