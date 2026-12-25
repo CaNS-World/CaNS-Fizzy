@@ -50,6 +50,7 @@ the tests, and what each checks:
   plic_momentum                : a drop with a density ratio of 1e6 in a uniform flow; restart
   viscosity_limiter            : the start of the Hysing case 2 stays bounded with the geometric method
   contact_angle                : a drop with a contact angle of 60 degrees stays in equilibrium
+  drops_at_rest                : two drops at rest with a gap of three cells stay at rest
   options                      : options that no other test selects, on a short rising bubble
   single_fluid                 : a single fluid set as phase 1, with the interface not tracked, against phase 2
   input_checks                 : the default input file runs, and invalid inputs are rejected with a message
