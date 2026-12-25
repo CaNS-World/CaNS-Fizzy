@@ -37,7 +37,7 @@ module mod_impdiff
          impdiff_vc_scal_rhs,impdiff_vc_scal_updt,impdiff_vc_scal_solve, &
 #endif
          impdiff_wall_force,impdiff_updt_forcing,impdiff_wall_heat,impdiff_updt_forcing_s, &
-         visc_coeffs
+         visc_coeffs,visc
   real(rp), allocatable, dimension(:,:,:), save :: cw              ! work array of the line solver
   real(rp), allocatable, dimension(:,:,:), save :: dud,dvd,dwd,dsd ! implicit terms at the old time level
 #if !defined(_CONSTANT_COEFFS_POISSON)
@@ -420,7 +420,7 @@ module mod_impdiff
   end subroutine impdiff_vc_mom_updt
   !
   subroutine impdiff_vc_mom_solve(ng,lo,hi,n,nh_v,nh_psi,nh_g,cbc,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi, &
-                                  u,v,w)
+                                  is_reuse,u,v,w)
     !
     ! solves for the implicit half of the Crank-Nicolson integration, in correction form: with u_q the input
     ! velocity (which includes the explicit half, and whose halos and boundary values must be up to date),
@@ -440,17 +440,18 @@ module mod_impdiff
     real(rp), intent(in   )               :: theta
     real(rp), intent(in   ), dimension(2) :: rho12,mu12
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
+    logical , intent(in   ) :: is_reuse ! same coefficients as in the next calls, see `solver_vc_helmholtz`
     real(rp), intent(inout), dimension(1-nh_v:,1-nh_v:,1-nh_v:) :: u,v,w
     integer :: i,j,k
     !
     call alloc_hcoeffs(n)
     call impdiff_vc_mom_cmpt(n,nh_v,nh_psi,nh_g,dli,dzci,dzfi,mu12,psi,u,v,w,dud,dvd,dwd)
     call helmholtz_coeffs(n,nh_psi,nh_g,1,cbc(:,:,1),is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi,hcoeffs,dud)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dud)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,1,theta,is_reuse,hcoeffs,dud)
     call helmholtz_coeffs(n,nh_psi,nh_g,2,cbc(:,:,2),is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi,hcoeffs,dvd)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dvd)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,2,theta,is_reuse,hcoeffs,dvd)
     call helmholtz_coeffs(n,nh_psi,nh_g,3,cbc(:,:,3),is_bound,dli,dzc,dzf,dzci,dzfi,wzc,theta,rho12,mu12,psi,hcoeffs,dwd)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dwd)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,3,theta,is_reuse,hcoeffs,dwd)
     !$acc parallel     loop collapse(3) default(present) async(1)
     !$omp target teams loop collapse(3)
     do k=1,n(3)
@@ -561,12 +562,14 @@ module mod_impdiff
     end do
   end subroutine impdiff_vc_scal_updt
   !
-  subroutine impdiff_vc_scal_solve(ng,lo,hi,n,nh_s,nh_psi,nh_g,cbc,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,theta,rhocp12,ka12,psi,s)
+  subroutine impdiff_vc_scal_solve(iscal,ng,lo,hi,n,nh_s,nh_psi,nh_g,cbc,cbcpre,is_bound,dli,dzc,dzf,dzci,dzfi,theta, &
+                                   rhocp12,ka12,psi,is_reuse,s)
     !
     ! solves for the implicit half of the Crank-Nicolson integration of the scalar diffusion, in correction
     ! form (see `impdiff_vc_mom_solve`); the halos and boundary values of `s` must be up to date
     !
     implicit none
+    integer , intent(in   )               :: iscal
     integer , intent(in   ), dimension(3) :: ng,lo,hi,n
     integer , intent(in   )               :: nh_s,nh_psi,nh_g
     character(len=1), intent(in   ), dimension(0:1,3) :: cbc,cbcpre
@@ -576,6 +579,7 @@ module mod_impdiff
     real(rp), intent(in   )               :: theta
     real(rp), intent(in   ), dimension(2) :: rhocp12,ka12
     real(rp), intent(in   ), dimension(1-nh_psi:,1-nh_psi:,1-nh_psi:) :: psi
+    logical , intent(in   ) :: is_reuse ! same coefficients as in the next calls, see `solver_vc_helmholtz`
     real(rp), intent(inout), dimension(1-nh_s:,1-nh_s:,1-nh_s:) :: s
     integer :: i,j,k
     !
@@ -583,7 +587,7 @@ module mod_impdiff
     call impdiff_vc_scal_cmpt(n,nh_s,nh_psi,nh_g,dli,dzci,dzfi,ka12,psi,s,dsd)
     call helmholtz_coeffs(n,nh_psi,nh_g,0,cbc,is_bound,dli,dzc,dzf,dzci,dzfi,dzci,theta,rhocp12,ka12,psi, &
                           hcoeffs,dsd) ! (no weights needed)
-    call solver_vc_helmholtz(ng,lo,hi,cbcpre,hcoeffs,dsd)
+    call solver_vc_helmholtz(ng,lo,hi,cbcpre,3+iscal,theta,is_reuse,hcoeffs,dsd)
     !$acc parallel     loop collapse(3) default(present) async(1)
     !$omp target teams loop collapse(3)
     do k=1,n(3)
