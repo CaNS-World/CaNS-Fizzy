@@ -384,7 +384,7 @@ The following example namelist defines the parameters needed for the differentia
 &scalar
 iniscal(1)         = 'dhc-x'
 cbcscal(0:1,1:3,1) = 'P','P',  'D','D',  'N','N'
-bcscal(0:1,1:3,1)  =  0.,0.,   -0.5,0.5,   0.,0.
+bcscal(0:1,1:3,1)  =  0.,0.,   0.5,-0.5,   0.,0.
 ssource(1)         = 0.
 is_boussinesq_buoyancy = T
 /
@@ -411,7 +411,7 @@ See `initflow.f90` for more details.
 
 ```fortran
 cbcscal(0:1,1:3,1) = 'P','P',  'D','D',  'N','N'
-bcscal(0:1,1:3,1)  =  0.,0.,   -0.5,0.5,   0.,0.
+bcscal(0:1,1:3,1)  =  0.,0.,   0.5,-0.5,   0.,0.
 ```
 
 These lines set the **boundary conditions** for the scalar, just like for the pressure.

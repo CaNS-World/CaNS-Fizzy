@@ -9,7 +9,7 @@ Methods Fluids 3 (1983) 249-264).
 Set-up
 ------
 * Unit square in the y-z plane (one cell along x), 128 x 128 cells; gravity
-  along -z; temperature -0.5 and 0.5 at the two walls along y.
+  along -z; temperature 0.5 at the wall y = 0 and -0.5 at y = 1.
 * Units: cavity size, free-fall velocity and temperature difference, so that
   the viscosity is sqrt(Pr/Ra) and the conductivity 1/sqrt(Pr*Ra).
 * A single fluid (`inipsi = 'uni'`, equal properties), one scalar with
@@ -18,5 +18,5 @@ Set-up
 Result
 ------
 The flow reaches a steady state within the 50000 time steps. The mean
-Nusselt number at the cold wall is about 8.8 (the test of the same name
+Nusselt number at the hot wall is about 8.8 (the test of the same name
 compares it with 8.8252, within 1 %).
